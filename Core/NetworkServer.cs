@@ -51,9 +51,6 @@ namespace Mirror
         public static readonly Dictionary<uint, NetworkIdentity> spawned =
             new Dictionary<uint, NetworkIdentity>();
 
-        static readonly List<NetworkIdentity> dirtyIdentities =
-            new List<NetworkIdentity>();
-
         public static bool listen;
 
         [Obsolete("NetworkServer.dontListen was replaced with NetworkServer.listen. The new value is the opposite, and avoids double negatives like 'dontListen=false'")]
@@ -190,10 +187,6 @@ namespace Mirror
 
             CleanupSpawned();
             active = false;
-
-            foreach (NetworkIdentity identity in dirtyIdentities)
-                identity.dirty = false;
-            dirtyIdentities.Clear();
 
             NetworkIdentity.ResetStatics();
 
@@ -1378,61 +1371,90 @@ namespace Mirror
         }
 
 
-        internal static void MarkDirty(NetworkIdentity identity)
+        static NetworkWriter SerializeForConnection_ReliableComponents(
+            NetworkIdentity identity,
+            NetworkConnectionToClient connection,
+            bool unreliableBaselineElapsed)
         {
-            if (!active || identity is null || identity.dirty) return;
+            NetworkIdentitySerialization serialization = identity.GetServerSerializationAtTick(Time.frameCount, unreliableBaselineElapsed);
 
-            identity.dirty = true;
-            dirtyIdentities.Add(identity);
+            bool owned = identity.connectionToClient == connection;
+
+            if (owned)
+            {
+                if (serialization.ownerWriterReliable.Position > 0)
+                    return serialization.ownerWriterReliable;
+            }
+            else
+            {
+                if (serialization.observersWriterReliable.Position > 0)
+                    return serialization.observersWriterReliable;
+            }
+
+            return null;
         }
 
-        static void BroadcastToObservers(NetworkIdentity identity, bool unreliableBaselineElapsed)
+        static (NetworkWriter, NetworkWriter) SerializeForConnection_UnreliableComponents(
+            NetworkIdentity identity,
+            NetworkConnectionToClient connection,
+            bool unreliableBaselineElapsed)
         {
-            using (NetworkWriterPooled ownerWriterReliable               = NetworkWriterPool.Get(),
-                                       observersWriterReliable           = NetworkWriterPool.Get(),
-                                       ownerWriterUnreliableBaseline     = NetworkWriterPool.Get(),
-                                       observersWriterUnreliableBaseline = NetworkWriterPool.Get(),
-                                       ownerWriterUnreliableDelta        = NetworkWriterPool.Get(),
-                                       observersWriterUnreliableDelta    = NetworkWriterPool.Get())
+            NetworkIdentitySerialization serialization = identity.GetServerSerializationAtTick(Time.frameCount, unreliableBaselineElapsed);
+
+            bool owned = identity.connectionToClient == connection;
+
+            NetworkWriter baselineWriter = null;
+            NetworkWriter deltaWriter = null;
+
+            if (owned)
             {
-                identity.SerializeServer_Broadcast(
-                    ownerWriterReliable,
-                    observersWriterReliable,
-                    ownerWriterUnreliableBaseline,
-                    observersWriterUnreliableBaseline,
-                    ownerWriterUnreliableDelta,
-                    observersWriterUnreliableDelta,
-                    unreliableBaselineElapsed
-                );
+                if (serialization.ownerWriterUnreliableBaseline.Position > 0)
+                    baselineWriter = serialization.ownerWriterUnreliableBaseline;
 
-                byte baselineTick = identity.lastUnreliableBaselineSent;
+                if (serialization.ownerWriterUnreliableDelta.Position > 0)
+                    deltaWriter = serialization.ownerWriterUnreliableDelta;
+            }
+            else
+            {
+                if (serialization.observersWriterUnreliableBaseline.Position > 0)
+                    baselineWriter = serialization.observersWriterUnreliableBaseline;
 
-                foreach (NetworkConnectionToClient connection in identity.observers.Values)
+                if (serialization.observersWriterUnreliableDelta.Position > 0)
+                    deltaWriter = serialization.observersWriterUnreliableDelta;
+            }
+
+            return (baselineWriter, deltaWriter);
+        }
+
+        static void BroadcastToConnection(NetworkConnectionToClient connection, bool unreliableBaselineElapsed)
+        {
+            bool hasNull = false;
+            foreach (NetworkIdentity identity in connection.observing)
+            {
+                if (identity != null)
                 {
-                    if (!connection.isReady) continue;
+                    NetworkWriter serialization = SerializeForConnection_ReliableComponents(identity, connection,
+                        unreliableBaselineElapsed);
 
-                    bool owned = identity.connectionToClient == connection;
-                    NetworkWriter writerReliable           = owned ? ownerWriterReliable           : observersWriterReliable;
-                    NetworkWriter writerUnreliableDelta    = owned ? ownerWriterUnreliableDelta    : observersWriterUnreliableDelta;
-                    NetworkWriter writerUnreliableBaseline = owned ? ownerWriterUnreliableBaseline : observersWriterUnreliableBaseline;
-
-                    if (writerReliable.Position > 0)
+                    if (serialization != null)
                     {
                         EntityStateMessage message = new EntityStateMessage
                         {
                             netId = identity.netId,
-                            payload = writerReliable.ToArraySegment()
+                            payload = serialization.ToArraySegment()
                         };
                         connection.Send(message);
                     }
 
-                    if (writerUnreliableDelta.Position > 0)
+                    (NetworkWriter baselineSerialization, NetworkWriter deltaSerialization) = SerializeForConnection_UnreliableComponents(identity, connection, unreliableBaselineElapsed);
+
+                    if (deltaSerialization != null)
                     {
                         EntityStateMessageUnreliableDelta message = new EntityStateMessageUnreliableDelta
                         {
-                            baselineTick = baselineTick,
+                            baselineTick = identity.lastUnreliableBaselineSent,
                             netId = identity.netId,
-                            payload = writerUnreliableDelta.ToArraySegment()
+                            payload = deltaSerialization.ToArraySegment()
                         };
                         connection.Send(message, Channels.Unreliable);
 
@@ -1441,7 +1463,7 @@ namespace Mirror
 
                     if (unreliableBaselineElapsed)
                     {
-                        if (writerUnreliableBaseline.Position > 0)
+                        if (baselineSerialization != null)
                         {
                             identity.lastUnreliableBaselineSent = (byte)Time.frameCount;
 
@@ -1449,13 +1471,20 @@ namespace Mirror
                             {
                                 baselineTick = identity.lastUnreliableBaselineSent,
                                 netId = identity.netId,
-                                payload = writerUnreliableBaseline.ToArraySegment()
+                                payload = baselineSerialization.ToArraySegment()
                             };
                             connection.Send(message, Channels.Reliable);
                         }
                     }
                 }
+                else
+                {
+                    hasNull = true;
+                    Debug.LogWarning($"Found 'null' entry in observing list for connectionId={connection.connectionId}. Please call NetworkServer.Destroy to destroy networked objects. Don't use GameObject.Destroy.");
+                }
             }
+
+            if (hasNull) connection.observing.RemoveWhere(identity => identity == null);
         }
 
         static bool DisconnectIfInactive(NetworkConnectionToClient connection)
@@ -1478,40 +1507,20 @@ namespace Mirror
             connectionsCopy.Clear();
             connections.Values.CopyTo(connectionsCopy);
 
-            connectionsCopy.RemoveAll(DisconnectIfInactive);
-
             foreach (NetworkConnectionToClient connection in connectionsCopy)
             {
+                if (DisconnectIfInactive(connection))
+                    continue;
+
                 if (connection.isReady)
                 {
                     connection.Send(new TimeSnapshotMessage { scaledTime = NetworkTime.localScaledTime }, Channels.Unreliable);
-                }
-            }
 
-            int kept = 0;
-            for (int i = 0; i < dirtyIdentities.Count; ++i)
-            {
-                NetworkIdentity identity = dirtyIdentities[i];
-
-                if (identity == null) continue;
-
-                if (identity.observers.Count == 0)
-                {
-                    identity.dirty = false;
-                    continue;
+                    BroadcastToConnection(connection, unreliableBaselineElapsed);
                 }
 
-                BroadcastToObservers(identity, unreliableBaselineElapsed);
-
-                if (identity.HasDirtyComponents())
-                    dirtyIdentities[kept++] = identity;
-                else
-                    identity.dirty = false;
-            }
-            dirtyIdentities.RemoveRange(kept, dirtyIdentities.Count - kept);
-
-            foreach (NetworkConnectionToClient connection in connectionsCopy)
                 connection.Update();
+            }
         }
 
         internal static void NetworkEarlyUpdate()

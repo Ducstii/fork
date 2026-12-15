@@ -70,8 +70,6 @@ namespace Mirror
         public readonly Dictionary<int, NetworkConnectionToClient> observers =
             new Dictionary<int, NetworkConnectionToClient>();
 
-        internal bool dirty;
-
         public uint netId { get; internal set; }
 
         [FormerlySerializedAs("m_SceneId"), HideInInspector]
@@ -853,15 +851,6 @@ namespace Mirror
             {
                 comp.ClearAllDirtyBits();
             }
-        }
-
-        internal bool HasDirtyComponents()
-        {
-            foreach (NetworkBehaviour comp in NetworkBehaviours)
-            {
-                if (comp.IsDirty_BitsOnly()) return true;
-            }
-            return false;
         }
 
         internal void RemoveObserver(NetworkConnectionToClient conn)
