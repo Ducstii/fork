@@ -1,9 +1,3 @@
-// all the resolve functions for the weaver
-// NOTE: these functions should be made extensions, but right now they still
-//       make heavy use of Weaver.fail and we'd have to check each one's return
-//       value for null otherwise.
-//       (original FieldType.Resolve returns null if not found too, so
-//        exceptions would be a bit inconsistent here)
 using Mono.CecilX;
 
 namespace Mirror.Weaver
@@ -93,7 +87,6 @@ namespace Mirror.Weaver
                 }
             }
 
-            // Could not find the method in this class,  try the parent
             return TryResolveMethodInParents(tr.Resolve().BaseType.ApplyGenericParameters(tr), assembly, name);
         }
 

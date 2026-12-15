@@ -6,19 +6,14 @@ namespace Mirror
 {
     public class SyncList<T> : SyncObject, IList<T>, IReadOnlyList<T>
     {
-        /// <summary>This is called after the item is added with index</summary>
         public Action<int> OnAdd;
 
-        /// <summary>This is called after the item is inserted with index</summary>
         public Action<int> OnInsert;
 
-        /// <summary>This is called after the item is set with index and OLD Value</summary>
         public Action<int, T> OnSet;
 
-        /// <summary>This is called after the item is removed with index and OLD Value</summary>
         public Action<int, T> OnRemove;
 
-        /// <summary>This is called before the list is cleared so the list can be iterated</summary>
         public Action OnClear;
 
         public enum Operation : byte
@@ -30,21 +25,8 @@ namespace Mirror
             OP_CLEAR
         }
 
-        /// <summary>
-        /// This is called for all changes to the List.
-        /// <para>For OP_ADD and OP_INSERT, T is the NEW value of the entry.</para>
-        /// <para>For OP_SET and OP_REMOVE, T is the OLD value of the entry.</para>
-        /// <para>For OP_CLEAR, T is default.</para>
-        /// </summary>
-        // TODO deprecate in favor of explicit Callback, later rename Callback to OnChange for consistency with other SyncCollections.
         public Action<Operation, int, T> OnChange;
 
-        /// <summary>
-        /// This is called for all changes to the List.
-        /// Parameters: Operation, index, oldItem, newItem.
-        /// Sometimes we need both oldItem and newItem.
-        /// Keep for compatibility since 10 years of projects use this.
-        /// </summary>
         public Action<Operation, int, T, T> Callback;
 
         readonly IList<T> objects;
@@ -60,16 +42,8 @@ namespace Mirror
             internal T item;
         }
 
-        // list of changes.
-        // -> insert/delete/clear is only ONE change
-        // -> changing the same slot 10x caues 10 changes.
-        // -> note that this grows until next sync(!)
         readonly List<Change> changes = new List<Change>();
 
-        // how many changes we need to ignore
-        // this is needed because when we initialize the list,
-        // we might later receive changes that have already been applied
-        // so we need to skip them
         int changesAhead;
 
         public SyncList() : this(EqualityComparer<T>.Default) { }
@@ -86,8 +60,6 @@ namespace Mirror
             this.objects = objects;
         }
 
-        // throw away all the changes
-        // this should be called after a successful sync
         public override void ClearChanges() => changes.Clear();
 
         public override void Reset()
@@ -109,19 +81,15 @@ namespace Mirror
                 item = newItem
             };
 
-            // Only record changes if we actually applied data to the collection
             if (shouldApplyChanges && IsRecording())
             {
                 changes.Add(change);
                 OnDirty?.Invoke();
             }
 
-            // Decide whether to fire Actions
             bool hostInitialSpawnInHostMode = NetworkServer.activeHost && networkBehaviour.netIdentity.hostInitialSpawn;
             bool shouldFireActions = shouldApplyChanges || hostInitialSpawnInHostMode;
 
-            // IMPORTANT: For ServerToClient mode, only fire Actions if object is visible to host client
-            // This prevents Actions from firing at spawn for objects out of AOI range
             if (shouldFireActions && NetworkServer.activeHost && networkBehaviour.syncDirection == SyncDirection.ServerToClient)
             {
                 shouldFireActions = NetworkClient.spawned.ContainsKey(networkBehaviour.netIdentity.netId);
@@ -129,12 +97,8 @@ namespace Mirror
 
             if (shouldFireActions)
             {
-                // Defer Actions during initial spawn on pure client to eliminate
-                // cross-object reference race conditions.  All objects will be in
-                // NetworkClient.spawned before any Actions fire.
                 if (NetworkClient.active && !NetworkServer.active && !NetworkClient.isSpawnFinished)
                 {
-                    // Capture values in closure for deferred execution
                     Operation capturedOp = op;
                     int capturedIndex = itemIndex;
                     T capturedOld = oldItem;
@@ -145,7 +109,6 @@ namespace Mirror
                 }
                 else
                 {
-                    // Normal: invoke immediately (host mode, server, or after spawn finished)
                     InvokeActions(op, itemIndex, oldItem, newItem);
                 }
             }
@@ -185,7 +148,6 @@ namespace Mirror
 
         public override void OnSerializeAll(NetworkWriter writer)
         {
-            // if init,  write the full list content
             writer.WriteUInt((uint)objects.Count);
 
             for (int i = 0; i < objects.Count; i++)
@@ -194,16 +156,11 @@ namespace Mirror
                 writer.Write(obj);
             }
 
-            // all changes have been applied already
-            // thus the client will need to skip all the pending changes
-            // or they would be applied again.
-            // So we write how many changes are pending
             writer.WriteUInt((uint)changes.Count);
         }
 
         public override void OnSerializeDelta(NetworkWriter writer)
         {
-            // write all the queued up changes
             writer.WriteUInt((uint)changes.Count);
 
             for (int i = 0; i < changes.Count; i++)
@@ -235,7 +192,6 @@ namespace Mirror
 
         public override void OnDeserializeAll(NetworkReader reader)
         {
-            // if init,  write the full list content
             int count = (int)reader.ReadUInt();
 
             objects.Clear();
@@ -247,9 +203,6 @@ namespace Mirror
                 objects.Add(obj);
             }
 
-            // We will need to skip all these changes
-            // the next time the list is synchronized
-            // because they have already been applied
             changesAhead = (int)reader.ReadUInt();
         }
 
@@ -261,8 +214,6 @@ namespace Mirror
             {
                 Operation operation = (Operation)reader.ReadByte();
 
-                // apply the operation only if it is a new change
-                // that we have not applied yet
                 bool apply = changesAhead == 0;
                 int index = 0;
                 T oldItem = default;
@@ -279,28 +230,15 @@ namespace Mirror
                         }
                         else
                         {
-                            // Item already exists, calculate index for Action invocation
                             index = objects.Count - 1;
                         }
-                        // add dirty + changes.
-                        // ClientToServer needs to set dirty in server OnDeserialize.
-                        // no access check: server OnDeserialize can always
-                        // write, even for ClientToServer (for broadcasting).
-                        // ALWAYS call AddOperation - it decides internally whether to fire Actions
                         AddOperation(Operation.OP_ADD, index, default, newItem, checkAccess: false, shouldApplyChanges: apply);
                         break;
 
                     case Operation.OP_CLEAR:
-                        // add dirty + changes.
-                        // ClientToServer needs to set dirty in server OnDeserialize.
-                        // no access check: server OnDeserialize can always
-                        // write, even for ClientToServer (for broadcasting).
-                        // IMPORTANT: Call AddOperation BEFORE clearing so users can iterate the list
-                        // in OnClear Action before items are wiped
                         AddOperation(Operation.OP_CLEAR, 0, default, default, checkAccess: false, shouldApplyChanges: apply);
                         if (apply)
                         {
-                            // clear after invoking the Action
                             objects.Clear();
                         }
                         break;
@@ -324,13 +262,8 @@ namespace Mirror
                         }
                         else
                         {
-                            // Need oldItem for Action even though we're not applying
                             oldItem = index < objects.Count ? objects[index] : default;
                         }
-                        // add dirty + changes.
-                        // ClientToServer needs to set dirty in server OnDeserialize.
-                        // no access check: server OnDeserialize can always
-                        // write, even for ClientToServer (for broadcasting).
                         AddOperation(Operation.OP_REMOVEAT, index, oldItem, default, checkAccess: false, shouldApplyChanges: apply);
                         break;
 
@@ -344,20 +277,14 @@ namespace Mirror
                         }
                         else
                         {
-                            // Need oldItem for Action even though we're not applying
                             oldItem = index < objects.Count ? objects[index] : default;
                         }
-                        // add dirty + changes.
-                        // ClientToServer needs to set dirty in server OnDeserialize.
-                        // no access check: server OnDeserialize can always
-                        // write, even for ClientToServer (for broadcasting).
                         AddOperation(Operation.OP_SET, index, oldItem, newItem, checkAccess: false, shouldApplyChanges: apply);
                         break;
                 }
 
                 if (!apply)
                 {
-                    // we just skipped this change
                     changesAhead--;
                 }
             }
@@ -378,8 +305,6 @@ namespace Mirror
         public void Clear()
         {
             AddOperation(Operation.OP_CLEAR, 0, default, default, true, true);
-            // clear after invoking the callback so users can iterate the list
-            // and take appropriate action on the items before they are wiped.
             objects.Clear();
         }
 
@@ -483,16 +408,6 @@ namespace Mirror
 
         IEnumerator IEnumerable.GetEnumerator() => new Enumerator(this);
 
-        // default Enumerator allocates. we need a custom struct Enumerator to
-        // not allocate on the heap.
-        // (System.Collections.Generic.List<T> source code does the same)
-        //
-        // benchmark:
-        //   uMMORPG with 800 monsters, Skills.GetHealthBonus() which runs a
-        //   foreach on skills SyncList:
-        //      before: 81.2KB GC per frame
-        //      after:     0KB GC per frame
-        // => this is extremely important for MMO scale networking
         public struct Enumerator : IEnumerator<T>
         {
             readonly SyncList<T> list;

@@ -23,7 +23,6 @@ namespace Mirror
                 if (b == null)
                     return -1;
 
-                // Compare B to A for desc order
                 switch (Order)
                 {
                     case SortBy.RecentBytes:
@@ -159,7 +158,6 @@ namespace Mirror
 
         void Start()
         {
-            // Ordering, Awake happens before NetworkDiagnostics reset
             NetworkDiagnostics.InMessageEvent += HandleMessageIn;
             NetworkDiagnostics.OutMessageEvent += HandleMessageOut;
         }

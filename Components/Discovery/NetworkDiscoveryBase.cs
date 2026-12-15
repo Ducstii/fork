@@ -4,17 +4,8 @@ using System.Net.Sockets;
 using System.Threading.Tasks;
 using UnityEngine;
 
-// Based on https://github.com/EnlightenedOne/MirrorNetworkDiscovery
-// forked from https://github.com/in0finite/MirrorNetworkDiscovery
-// Both are MIT Licensed
-
 namespace Mirror.Discovery
 {
-    /// <summary>
-    /// Base implementation for Network Discovery.  Extend this component
-    /// to provide custom discovery with game specific data
-    /// <see cref="NetworkDiscovery">NetworkDiscovery</see> for a sample implementation
-    /// </summary>
     [DisallowMultipleComponent]
     [HelpURL("https://mirror-networking.gitbook.io/docs/components/network-discovery")]
     public abstract class NetworkDiscoveryBase<Request, Response> : MonoBehaviour
@@ -27,8 +18,6 @@ namespace Mirror.Discovery
         [Tooltip("If true, broadcasts a discovery request every ActiveDiscoveryInterval seconds")]
         public bool enableActiveDiscovery = true;
 
-        // broadcast address needs to be configurable on iOS:
-        // https://github.com/vis2k/Mirror/pull/3255
         [Tooltip("iOS may require LAN IP address here (e.g. 192.168.x.x), otherwise leave blank.")]
         public string BroadcastAddress = "";
 
@@ -47,8 +36,6 @@ namespace Mirror.Discovery
         [Tooltip("Invoked when a server is found")]
         public ServerFoundUnityEvent<Response> OnServerFound;
 
-        // Each game should have a random unique handshake,
-        // this way you can tell if this is the same game or not
         [HideInInspector]
         public long secretHandshake;
 
@@ -71,20 +58,13 @@ namespace Mirror.Discovery
         }
 #endif
 
-        /// <summary>
-        /// virtual so that inheriting classes' Start() can call base.Start() too
-        /// </summary>
         public virtual void Start()
         {
             ServerId = RandomLong();
 
-            // active transport gets initialized in Awake
-            // so make sure we set it here in Start() after Awake
-            // Or just let the user assign it in the inspector
             if (transport == null)
                 transport = Transport.active;
 
-            // Server mode? then start advertising
             if (Utils.IsHeadless())
             {
                 AdvertiseServer();
@@ -98,22 +78,18 @@ namespace Mirror.Discovery
             return value1 + ((long)value2 << 32);
         }
 
-        // Ensure the ports are cleared no matter when Game/Unity UI exits
         void OnApplicationQuit()
         {
-            //Debug.Log("NetworkDiscoveryBase OnApplicationQuit");
             Shutdown();
         }
 
         void OnDisable()
         {
-            //Debug.Log("NetworkDiscoveryBase OnDisable");
             Shutdown();
         }
 
         void OnDestroy()
         {
-            //Debug.Log("NetworkDiscoveryBase OnDestroy");
             Shutdown();
         }
 
@@ -128,7 +104,6 @@ namespace Mirror.Discovery
                 }
                 catch (Exception)
                 {
-                    // it is just close, swallow the error
                 }
 
                 serverUdpClient = null;
@@ -142,7 +117,6 @@ namespace Mirror.Discovery
                 }
                 catch (Exception)
                 {
-                    // it is just close, swallow the error
                 }
 
                 clientUdpClient = null;
@@ -153,9 +127,6 @@ namespace Mirror.Discovery
 
         #region Server
 
-        /// <summary>
-        /// Advertise this server in the local network
-        /// </summary>
         public void AdvertiseServer()
         {
             if (!SupportedOnThisPlatform)
@@ -163,16 +134,12 @@ namespace Mirror.Discovery
 
             StopDiscovery();
 
-            // Setup port -- may throw exception
             serverUdpClient = new UdpClient(serverBroadcastListenPort)
             {
                 EnableBroadcast = true,
                 MulticastLoopback = false
             };
 
-            //Debug.Log($"Discovery: Advertising Server {Dns.GetHostName()}");
-
-            // listen for client pings
             _ = ServerListenAsync();
         }
 
@@ -187,7 +154,6 @@ namespace Mirror.Discovery
                 }
                 catch (ObjectDisposedException)
                 {
-                    // socket has been closed
                     break;
                 }
                 catch (Exception) {}
@@ -196,9 +162,6 @@ namespace Mirror.Discovery
 
         async Task ReceiveRequestAsync(UdpClient udpClient)
         {
-            // only proceed if there is available data in network buffer, or otherwise Receive() will block
-            // average time for UdpClient.Available : 10 us
-
             UdpReceiveResult udpReceiveResult = await udpClient.ReceiveAsync();
 
             using (NetworkReaderPooled networkReader = NetworkReaderPool.Get(udpReceiveResult.Buffer))
@@ -206,7 +169,6 @@ namespace Mirror.Discovery
                 long handshake = networkReader.ReadLong();
                 if (handshake != secretHandshake)
                 {
-                    // message is not for us
                     throw new ProtocolViolationException("Invalid handshake");
                 }
 
@@ -216,15 +178,6 @@ namespace Mirror.Discovery
             }
         }
 
-        /// <summary>
-        /// Reply to the client to inform it of this server
-        /// </summary>
-        /// <remarks>
-        /// Override if you wish to ignore server requests based on
-        /// custom criteria such as language, full server game mode or difficulty
-        /// </remarks>
-        /// <param name="request">Request coming from client</param>
-        /// <param name="endpoint">Address of the client that sent the request</param>
         protected virtual void ProcessClientRequest(Request request, IPEndPoint endpoint)
         {
             Response info = ProcessRequest(request, endpoint);
@@ -241,8 +194,6 @@ namespace Mirror.Discovery
                     writer.Write(info);
 
                     ArraySegment<byte> data = writer.ToArraySegment();
-                    // signature matches
-                    // send response
                     serverUdpClient.Send(data.Array, data.Count, endpoint);
                 }
                 catch (Exception ex)
@@ -252,19 +203,8 @@ namespace Mirror.Discovery
             }
         }
 
-        /// <summary>
-        /// Process the request from a client
-        /// </summary>
-        /// <remarks>
-        /// Override if you wish to provide more information to the clients
-        /// such as the name of the host player
-        /// </remarks>
-        /// <param name="request">Request coming from client</param>
-        /// <param name="endpoint">Address of the client that sent the request</param>
-        /// <returns>The message to be sent back to the client or null</returns>
         protected abstract Response ProcessRequest(Request request, IPEndPoint endpoint);
 
-        // Android Multicast fix: https://github.com/vis2k/Mirror/pull/2887
 #if UNITY_ANDROID
         AndroidJavaObject multicastLock;
         bool hasMulticastLock;
@@ -304,9 +244,6 @@ namespace Mirror.Discovery
 
         #region Client
 
-        /// <summary>
-        /// Start Active Discovery
-        /// </summary>
         public void StartDiscovery()
         {
             if (!SupportedOnThisPlatform)
@@ -316,7 +253,6 @@ namespace Mirror.Discovery
 
             try
             {
-                // Setup port
                 clientUdpClient = new UdpClient(0)
                 {
                     EnableBroadcast = true,
@@ -325,8 +261,6 @@ namespace Mirror.Discovery
             }
             catch (Exception)
             {
-                // Free the port if we took it
-                //Debug.LogError("NetworkDiscoveryBase StartDiscovery Exception");
                 Shutdown();
                 throw;
             }
@@ -336,32 +270,13 @@ namespace Mirror.Discovery
             if (enableActiveDiscovery) InvokeRepeating(nameof(BroadcastDiscoveryRequest), 0, ActiveDiscoveryInterval);
         }
 
-        /// <summary>
-        /// Stop Active Discovery
-        /// </summary>
         public void StopDiscovery()
         {
-            //Debug.Log("NetworkDiscoveryBase StopDiscovery");
             Shutdown();
         }
 
-        /// <summary>
-        /// Awaits for server response
-        /// </summary>
-        /// <returns>ClientListenAsync Task</returns>
         public async Task ClientListenAsync()
         {
-            // while clientUpdClient to fix:
-            // https://github.com/vis2k/Mirror/pull/2908
-            //
-            // If, you cancel discovery the clientUdpClient is set to null.
-            // However, nothing cancels ClientListenAsync. If we change the if(true)
-            // to check if the client is null. You can properly cancel the discovery,
-            // and kill the listen thread.
-            //
-            // Prior to this fix, if you cancel the discovery search. It crashes the
-            // thread, and is super noisy in the output. As well as causes issues on
-            // the quest.
             while (clientUdpClient != null)
             {
                 try
@@ -370,7 +285,6 @@ namespace Mirror.Discovery
                 }
                 catch (ObjectDisposedException)
                 {
-                    // socket was closed, no problem
                     return;
                 }
                 catch (Exception ex)
@@ -380,9 +294,6 @@ namespace Mirror.Discovery
             }
         }
 
-        /// <summary>
-        /// Sends discovery request from client
-        /// </summary>
         public void BroadcastDiscoveryRequest()
         {
             if (clientUdpClient == null)
@@ -420,30 +331,18 @@ namespace Mirror.Discovery
 
                     ArraySegment<byte> data = writer.ToArraySegment();
 
-                    //Debug.Log($"Discovery: Sending BroadcastDiscoveryRequest {request}");
                     clientUdpClient.SendAsync(data.Array, data.Count, endPoint);
                 }
                 catch (Exception)
                 {
-                    // It is ok if we can't broadcast to one of the addresses
                 }
             }
         }
 
-        /// <summary>
-        /// Create a message that will be broadcasted on the network to discover servers
-        /// </summary>
-        /// <remarks>
-        /// Override if you wish to include additional data in the discovery message
-        /// such as desired game mode, language, difficulty, etc... </remarks>
-        /// <returns>An instance of ServerRequest with data to be broadcasted</returns>
         protected virtual Request GetRequest() => default;
 
         async Task ReceiveGameBroadcastAsync(UdpClient udpClient)
         {
-            // only proceed if there is available data in network buffer, or otherwise Receive() will block
-            // average time for UdpClient.Available : 10 us
-
             UdpReceiveResult udpReceiveResult = await udpClient.ReceiveAsync();
 
             using (NetworkReaderPooled networkReader = NetworkReaderPool.Get(udpReceiveResult.Buffer))
@@ -457,15 +356,6 @@ namespace Mirror.Discovery
             }
         }
 
-        /// <summary>
-        /// Process the answer from a server
-        /// </summary>
-        /// <remarks>
-        /// A client receives a reply from a server, this method processes the
-        /// reply and raises an event
-        /// </remarks>
-        /// <param name="response">Response that came from the server</param>
-        /// <param name="endpoint">Address of the server that replied</param>
         protected abstract void ProcessResponse(Response response, IPEndPoint endpoint);
 
         #endregion

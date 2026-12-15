@@ -65,7 +65,6 @@ namespace Mirror
         {
             writer.WriteByte((byte)syncData.changedDataByte);
  
-            // Write position
             if ((syncData.changedDataByte & Changed.PosX) > 0)
             {
                 writer.WriteFloat(syncData.position.x);
@@ -81,7 +80,6 @@ namespace Mirror
                 writer.WriteFloat(syncData.position.z);
             }
  
-            // Write rotation
             if ((syncData.changedDataByte & Changed.CompressRot) > 0)
             {
                 if((syncData.changedDataByte & Changed.Rot) > 0)
@@ -107,7 +105,6 @@ namespace Mirror
                 }  
             }
 
-            // Write scale
             if ((syncData.changedDataByte & Changed.Scale) > 0)
             {
                 writer.WriteVector3(syncData.scale);
@@ -118,10 +115,6 @@ namespace Mirror
         {   
             Changed changedData = (Changed)reader.ReadByte();
             
-            // If we have nothing to read here, let's say because posX is unchanged, then we can write anything
-            // for now, but in the NT, we will need to check changedData again, to put the right values of the axis
-            // back. We don't have it here.
-
             Vector3 position = 
                 new Vector3(
                     (changedData & Changed.PosX) > 0 ? reader.ReadFloat() : 0,

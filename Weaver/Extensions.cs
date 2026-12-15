@@ -12,18 +12,8 @@ namespace Mirror.Weaver
               ? td.GetElementType().FullName == type.FullName
               : td.FullName == type.FullName;
 
-        // check if 'td' is exactly of type T.
-        // it does not check if any base type is of <T>, only the specific type.
-        // for example:
-        //   NetworkConnection         Is NetworkConnection: true
-        //   NetworkConnectionToClient Is NetworkConnection: false
         public static bool Is<T>(this TypeReference td) => Is(td, typeof(T));
 
-        // check if 'tr' is derived from T.
-        // it does not check if 'tr' is exactly T.
-        // for example:
-        //   NetworkConnection         IsDerivedFrom<NetworkConnection>: false
-        //   NetworkConnectionToClient IsDerivedFrom<NetworkConnection>: true
         public static bool IsDerivedFrom<T>(this TypeReference tr) => IsDerivedFrom(tr, typeof(T));
 
         public static bool IsDerivedFrom(this TypeReference tr, Type baseClass)
@@ -32,7 +22,6 @@ namespace Mirror.Weaver
             if (!td.IsClass)
                 return false;
 
-            // are ANY parent classes of baseClass?
             TypeReference parent = td.BaseType;
 
             if (parent == null)
@@ -73,8 +62,6 @@ namespace Mirror.Weaver
                 }
                 catch (AssemblyResolutionException)
                 {
-                    // this can happen for plugins.
-                    //Console.WriteLine("AssemblyResolutionException: "+ ex.ToString());
                     break;
                 }
             }
@@ -85,12 +72,9 @@ namespace Mirror.Weaver
         public static bool IsMultidimensionalArray(this TypeReference tr) =>
             tr is ArrayType arrayType && arrayType.Rank > 1;
 
-        // Does type use netId as backing field
         public static bool IsNetworkIdentityField(this TypeReference tr) =>
             tr.Is<UnityEngine.GameObject>() ||
             tr.Is<NetworkIdentity>() ||
-            // handle both NetworkBehaviour and inheritors.
-            // fixes: https://github.com/MirrorNetworking/Mirror/issues/2939
             tr.IsDerivedFrom<NetworkBehaviour>() ||
             tr.Is<NetworkBehaviour>();
 
@@ -121,7 +105,6 @@ namespace Mirror.Weaver
             return true;
         }
 
-        // Makes T => Variable and imports function
         public static MethodReference MakeGeneric(this MethodReference generic, ModuleDefinition module, TypeReference variableReference)
         {
             GenericInstanceMethod instance = new GenericInstanceMethod(generic);
@@ -131,10 +114,6 @@ namespace Mirror.Weaver
             return readFunc;
         }
 
-        // Given a method of a generic class such as ArraySegment`T.get_Count,
-        // and a generic instance such as ArraySegment`int
-        // Creates a reference to the specialized method  ArraySegment`int`.get_Count
-        // Note that calling ArraySegment`T.get_Count directly gives an invalid IL error
         public static MethodReference MakeHostInstanceGeneric(this MethodReference self, ModuleDefinition module, GenericInstanceType instanceType)
         {
             MethodReference reference = new MethodReference(self.Name, self.ReturnType, instanceType)
@@ -153,8 +132,6 @@ namespace Mirror.Weaver
             return module.ImportReference(reference);
         }
 
-        // needed for NetworkBehaviour<T> support
-        // https://github.com/vis2k/Mirror/pull/3073/
         public static FieldReference MakeHostInstanceGeneric(this FieldReference self)
         {
             var declaringType = new GenericInstanceType(self.DeclaringType);
@@ -165,10 +142,6 @@ namespace Mirror.Weaver
             return new FieldReference(self.Name, self.FieldType, declaringType);
         }
 
-        // Given a field of a generic class such as Writer<T>.write,
-        // and a generic instance such as ArraySegment`int
-        // Creates a reference to the specialized method  ArraySegment`int`.get_Count
-        // Note that calling ArraySegment`T.get_Count directly gives an invalid IL error
         public static FieldReference SpecializeField(this FieldReference self, ModuleDefinition module, GenericInstanceType instanceType)
         {
             FieldReference reference = new FieldReference(self.Name, self.FieldType, instanceType);
@@ -221,7 +194,6 @@ namespace Mirror.Weaver
                 }
                 catch (AssemblyResolutionException)
                 {
-                    // this can happen for plugins.
                     break;
                 }
             }
@@ -229,28 +201,20 @@ namespace Mirror.Weaver
             return null;
         }
 
-        // Finds public fields in type and base type
         public static IEnumerable<FieldDefinition> FindAllPublicFields(this TypeReference variable)
         {
             return FindAllPublicFields(variable.Resolve());
         }
 
-        // Finds public fields in type and base type
         public static IEnumerable<FieldDefinition> FindAllPublicFields(this TypeDefinition typeDefinition)
         {
             while (typeDefinition != null)
             {
                 foreach (FieldDefinition field in typeDefinition.Fields)
                 {
-                    // ignore static, private, protected fields
-                    // fixes: https://github.com/MirrorNetworking/Mirror/issues/3485
-                    // credit: James Frowen
                     if (field.IsStatic || field.IsPrivate || field.IsFamily)
                         continue;
 
-                    // also ignore internal fields
-                    // we dont want to create different writers for this type if they are in current dll or another dll
-                    // so we have to ignore internal in all cases
                     if (field.IsAssembly)
                         continue;
 
@@ -286,73 +250,49 @@ namespace Mirror.Weaver
             return null;
         }
 
-        // Takes generic arguments from child class and applies them to parent reference, if possible
-        // eg makes `Base<T>` in Child<int> : Base<int> have `int` instead of `T`
-        // Originally by James-Frowen under MIT
-        // https://github.com/MirageNet/Mirage/commit/cf91e1d54796866d2cf87f8e919bb5c681977e45
         public static TypeReference ApplyGenericParameters(this TypeReference parentReference,
             TypeReference childReference)
         {
-            // If the parent is not generic, we got nothing to apply
             if (!parentReference.IsGenericInstance)
                 return parentReference;
 
             GenericInstanceType parentGeneric = (GenericInstanceType)parentReference;
-            // make new type so we can replace the args on it
-            // resolve it so we have non-generic instance (eg just instance with <T> instead of <int>)
-            // if we don't cecil will make it double generic (eg INVALID IL)
             GenericInstanceType generic = new GenericInstanceType(parentReference.Resolve());
             foreach (TypeReference arg in parentGeneric.GenericArguments)
                 generic.GenericArguments.Add(arg);
 
             for (int i = 0; i < generic.GenericArguments.Count; i++)
             {
-                // if arg is not generic
-                // eg List<int> would be int so not generic.
-                // But List<T> would be T so is generic
                 if (!generic.GenericArguments[i].IsGenericParameter)
                     continue;
 
-                // get the generic name, eg T
                 string name = generic.GenericArguments[i].Name;
-                // find what type T is, eg turn it into `int` if `List<int>`
                 TypeReference arg = FindMatchingGenericArgument(childReference, name);
 
-                // import just to be safe
                 TypeReference imported = parentReference.Module.ImportReference(arg);
-                // set arg on generic, parent ref will be Base<int> instead of just Base<T>
                 generic.GenericArguments[i] = imported;
             }
 
             return generic;
         }
 
-        // Finds the type reference for a generic parameter with the provided name in the child reference
-        // Originally by James-Frowen under MIT
-        // https://github.com/MirageNet/Mirage/commit/cf91e1d54796866d2cf87f8e919bb5c681977e45
         static TypeReference FindMatchingGenericArgument(TypeReference childReference, string paramName)
         {
             TypeDefinition def = childReference.Resolve();
-            // child class must be generic if we are in this part of the code
-            // eg Child<T> : Base<T>  <--- child must have generic if Base has T
-            // vs Child : Base<int> <--- wont be here if Base has int (we check if T exists before calling this)
             if (!def.HasGenericParameters)
                 throw new InvalidOperationException(
                     "Base class had generic parameters, but could not find them in child class");
 
-            // go through parameters in child class, and find the generic that matches the name
             for (int i = 0; i < def.GenericParameters.Count; i++)
             {
                 GenericParameter param = def.GenericParameters[i];
                 if (param.Name == paramName)
                 {
                     GenericInstanceType generic = (GenericInstanceType)childReference;
-                    // return generic arg with same index
                     return generic.GenericArguments[i];
                 }
             }
 
-            // this should never happen, if it does it means that this code is bugged
             throw new InvalidOperationException("Did not find matching generic");
         }
     }

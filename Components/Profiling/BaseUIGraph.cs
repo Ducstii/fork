@@ -36,16 +36,11 @@ namespace Mirror
         Material runtimeMaterial;
 
         float[] graphData;
-        // graphData is a circular buffer, this is the offset to get the 0-index
         int graphDataStartIndex;
-        // Is graphData dirty and needs to be set to the material
         bool isGraphDataDirty;
-        // currently aggregating data to be added to the graph soon
         float[] aggregatingData;
         GraphAggregationMode[] aggregatingModes;
-        // Counts for avg aggregation mode
         int[] aggregatingDataCounts;
-        // How much time has elapsed since the last aggregation finished
         float aggregatingTime;
 
         int DataLastIndex => (graphDataStartIndex - 1 + Points) % Points;
@@ -71,7 +66,6 @@ namespace Mirror
             for (int i = 0; i < CategoryColors.Length; i++)
             {
                 CollectData(i, out float value, out GraphAggregationMode mode);
-                // we probably don't need negative values, so lets skip supporting it
                 if (value < 0)
                 {
                     Debug.LogWarning("Graphing negative values is not supported.");
@@ -118,7 +112,6 @@ namespace Mirror
                         case GraphAggregationMode.Sum:
                         case GraphAggregationMode.Min:
                         case GraphAggregationMode.Max:
-                            // do nothing!
                             break;
                         case GraphAggregationMode.Average:
                             value /= aggregatingDataCounts[i];

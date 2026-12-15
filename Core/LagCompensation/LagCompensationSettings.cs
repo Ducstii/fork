@@ -1,11 +1,8 @@
-// snapshot interpolation settings struct.
-// can easily be exposed in Unity inspectors.
 using System;
 using UnityEngine;
 
 namespace Mirror
 {
-    // class so we can define defaults easily
     [Serializable]
     public class LagCompensationSettings
     {
@@ -14,6 +11,6 @@ namespace Mirror
         public int historyLimit = 6;
 
         [Tooltip("Capture state every 'captureInterval' seconds. Larger values will space out the captures more, which gives a longer history but with possible gaps inbetween.\nSmaller values will have fewer gaps, with shorter history.")]
-        public float captureInterval = 0.100f; // 100 ms
+        public float captureInterval = 0.100f;
     }
 }

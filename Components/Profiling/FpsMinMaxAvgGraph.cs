@@ -29,9 +29,9 @@ namespace Mirror
             if (CategoryColors.Length != 3)
                 CategoryColors = new[]
                 {
-                    Color.cyan, // avg
-                    Color.red,  // min
-                    Color.green // max
+                    Color.cyan,
+                    Color.red,
+                    Color.green
                 };
 
             IsStacked = false;

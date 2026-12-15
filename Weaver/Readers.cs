@@ -2,19 +2,12 @@ using System;
 using System.Collections.Generic;
 using Mono.CecilX;
 using Mono.CecilX.Cil;
-// to use Mono.CecilX.Rocks here, we need to 'override references' in the
-// Unity.Mirror.CodeGen assembly definition file in the Editor, and add CecilX.Rocks.
-// otherwise we get an unknown import exception.
 using Mono.CecilX.Rocks;
 
 namespace Mirror.Weaver
 {
-    // not static, because ILPostProcessor is multithreaded
     public class Readers
     {
-        // Readers are only for this assembly.
-        // can't be used from another assembly, otherwise we will get:
-        // "System.ArgumentException: Member ... is declared in another module and needs to be imported"
         AssemblyDefinition assembly;
         WeaverTypes weaverTypes;
         TypeDefinition GeneratedCodeClass;
@@ -33,27 +26,16 @@ namespace Mirror.Weaver
 
         internal void Register(TypeReference dataType, MethodReference methodReference)
         {
-            // sometimes we define multiple read methods for the same type.
-            // for example:
-            //   ReadInt()     // alwasy writes 4 bytes: should be available to the user for binary protocols etc.
-            //   ReadVarInt()  // varint compression: we may want Weaver to always use this for minimal bandwidth
-            // give the user a way to define the weaver prefered one if two exists:
-            //   "[WeaverPriority]" attribute is automatically detected and prefered.
             MethodDefinition methodDefinition = methodReference.Resolve();
             bool priority = methodDefinition.HasCustomAttribute<WeaverPriorityAttribute>();
-            // if (priority) Log.Warning($"Weaver: Registering priority Read<{dataType.FullName}> with {methodReference.FullName}.", methodReference);
 
-            // Weaver sometimes calls Register for <T> multiple times because we resolve assemblies multiple times.
-            // if the function name is the same: always use the latest one.
-            // if the function name differes: use the priority one.
-            if (readFuncs.TryGetValue(dataType, out MethodReference existingMethod) && // if it was already defined
-                existingMethod.FullName != methodReference.FullName && // and this one is a different name
-                !priority) // and it's not the priority one
+            if (readFuncs.TryGetValue(dataType, out MethodReference existingMethod) &&
+                existingMethod.FullName != methodReference.FullName &&
+                !priority)
             {
-                return; // then skip
+                return;
             }
 
-            // we need to import type when we Initialize Readers so import here in case it is used anywhere else
             TypeReference imported = assembly.MainModule.ImportReference(dataType);
             readFuncs[imported] = methodReference;
         }
@@ -64,7 +46,6 @@ namespace Mirror.Weaver
             GeneratedCodeClass.Methods.Add(newReaderFunc);
         }
 
-        // Finds existing reader for type, if non exists trys to create one
         public MethodReference GetReadFunc(TypeReference variable, ref bool WeavingFailed)
         {
             if (readFuncs.TryGetValue(variable, out MethodReference foundFunc))
@@ -76,10 +57,6 @@ namespace Mirror.Weaver
 
         MethodReference GenerateReader(TypeReference variableReference, ref bool WeavingFailed)
         {
-            // Arrays are special,  if we resolve them, we get the element type,
-            // so the following ifs might choke on it for scriptable objects
-            // or other objects that require a custom serializer
-            // thus check if it is an array and skip all the checks.
             if (variableReference.IsArray)
             {
                 if (variableReference.IsMultidimensionalArray())
@@ -94,7 +71,6 @@ namespace Mirror.Weaver
 
             TypeDefinition variableDefinition = variableReference.Resolve();
 
-            // check if the type is completely invalid
             if (variableDefinition == null)
             {
                 Log.Error($"{variableReference.Name} is not a supported type", variableReference);
@@ -103,13 +79,11 @@ namespace Mirror.Weaver
             }
             else if (variableReference.IsByReference)
             {
-                // error??
                 Log.Error($"Cannot pass type {variableReference.Name} by reference", variableReference);
                 WeavingFailed = true;
                 return null;
             }
 
-            // use existing func for known types
             if (variableDefinition.IsEnum)
             {
                 return GenerateEnumReadFunc(variableReference, ref WeavingFailed);
@@ -132,14 +106,11 @@ namespace Mirror.Weaver
 
                 return GenerateReadCollection(variableReference, elementType, nameof(NetworkReaderExtensions.ReadHashSet), ref WeavingFailed);
             }
-            // handle both NetworkBehaviour and inheritors.
-            // fixes: https://github.com/MirrorNetworking/Mirror/issues/2939
             else if (variableReference.IsDerivedFrom<NetworkBehaviour>() || variableReference.Is<NetworkBehaviour>())
             {
                 return GetNetworkBehaviourReader(variableReference);
             }
 
-            // check if reader generation is applicable on this type
             if (variableDefinition.IsDerivedFrom<UnityEngine.Component>())
             {
                 Log.Error($"Cannot generate reader for component type {variableReference.Name}. Use a supported type or provide a custom reader", variableReference);
@@ -182,13 +153,10 @@ namespace Mirror.Weaver
 
         MethodReference GetNetworkBehaviourReader(TypeReference variableReference)
         {
-            // uses generic ReadNetworkBehaviour rather than having weaver create one for each NB
             MethodReference generic = weaverTypes.readNetworkBehaviourGeneric;
 
             MethodReference readFunc = generic.MakeGeneric(assembly.MainModule, variableReference);
 
-            // register function so it is added to Reader<T>
-            // use Register instead of RegisterWriteFunc because this is not a generated function
             Register(variableReference, readFunc);
 
             return readFunc;
@@ -219,12 +187,10 @@ namespace Mirror.Weaver
 
             ILProcessor worker = readerFunc.Body.GetILProcessor();
 
-            // $array = reader.Read<[T]>()
             ArrayType arrayType = elementType.MakeArrayType();
             worker.Emit(OpCodes.Ldarg_0);
             worker.Emit(OpCodes.Call, GetReadFunc(arrayType, ref WeavingFailed));
 
-            // return new ArraySegment<T>($array);
             worker.Emit(OpCodes.Newobj, weaverTypes.ArraySegmentConstructorReference.MakeHostInstanceGeneric(assembly.MainModule, genericInstance));
             worker.Emit(OpCodes.Ret);
             return readerFunc;
@@ -234,7 +200,6 @@ namespace Mirror.Weaver
         {
             string functionName = $"_Read_{variable.FullName}";
 
-            // create new reader for this type
             MethodDefinition readerFunc = new MethodDefinition(functionName,
                     MethodAttributes.Public |
                     MethodAttributes.Static |
@@ -251,7 +216,6 @@ namespace Mirror.Weaver
         MethodDefinition GenerateReadCollection(TypeReference variable, TypeReference elementType, string readerFunction, ref bool WeavingFailed)
         {
             MethodDefinition readerFunc = GenerateReaderFunction(variable);
-            // generate readers for the element
             GetReadFunc(elementType, ref WeavingFailed);
 
             ModuleDefinition module = assembly.MainModule;
@@ -261,12 +225,9 @@ namespace Mirror.Weaver
             GenericInstanceMethod methodRef = new GenericInstanceMethod(listReader);
             methodRef.GenericArguments.Add(elementType);
 
-            // generates
-            // return reader.ReadList<T>();
-
             ILProcessor worker = readerFunc.Body.GetILProcessor();
-            worker.Emit(OpCodes.Ldarg_0); // reader
-            worker.Emit(OpCodes.Call, methodRef); // Read
+            worker.Emit(OpCodes.Ldarg_0);
+            worker.Emit(OpCodes.Call, methodRef);
 
             worker.Emit(OpCodes.Ret);
 
@@ -277,7 +238,6 @@ namespace Mirror.Weaver
         {
             MethodDefinition readerFunc = GenerateReaderFunction(variable);
 
-            // create local for return value
             readerFunc.Body.Variables.Add(new VariableDefinition(variable));
 
             ILProcessor worker = readerFunc.Body.GetILProcessor();
@@ -297,26 +257,20 @@ namespace Mirror.Weaver
 
         void GenerateNullCheck(ILProcessor worker, ref bool WeavingFailed)
         {
-            // if (!reader.ReadBoolean()) {
-            //   return null;
-            // }
             worker.Emit(OpCodes.Ldarg_0);
             worker.Emit(OpCodes.Call, GetReadFunc(weaverTypes.Import<bool>(), ref WeavingFailed));
 
             Instruction labelEmptyArray = worker.Create(OpCodes.Nop);
             worker.Emit(OpCodes.Brtrue, labelEmptyArray);
-            // return null
             worker.Emit(OpCodes.Ldnull);
             worker.Emit(OpCodes.Ret);
             worker.Append(labelEmptyArray);
         }
 
-        // Initialize the local variable with a new instance
         void CreateNew(TypeReference variable, ILProcessor worker, TypeDefinition td, ref bool WeavingFailed)
         {
             if (variable.IsValueType)
             {
-                // structs are created with Initobj
                 worker.Emit(OpCodes.Ldloca, 0);
                 worker.Emit(OpCodes.Initobj, variable);
             }
@@ -329,7 +283,6 @@ namespace Mirror.Weaver
             }
             else
             {
-                // classes are created with their constructor
                 MethodDefinition ctor = Resolvers.ResolveDefaultPublicCtor(variable);
                 if (ctor == null)
                 {
@@ -349,7 +302,6 @@ namespace Mirror.Weaver
         {
             foreach (FieldDefinition field in variable.FindAllPublicFields())
             {
-                // mismatched ldloca/ldloc for struct/class combinations is invalid IL, which causes crash at runtime
                 OpCode opcode = variable.IsValueType ? OpCodes.Ldloca : OpCodes.Ldloc;
                 worker.Emit(opcode, 0);
                 MethodReference readFunc = GetReadFunc(field.FieldType, ref WeavingFailed);
@@ -369,7 +321,6 @@ namespace Mirror.Weaver
             }
         }
 
-        // Save a delegate for each one of the readers into Reader<T>.read
         internal void InitializeReaders(ILProcessor worker)
         {
             ModuleDefinition module = assembly.MainModule;
@@ -387,14 +338,12 @@ namespace Mirror.Weaver
                 TypeReference targetType = kvp.Key;
                 MethodReference readFunc = kvp.Value;
 
-                // create a Func<NetworkReader, T> delegate
                 worker.Emit(OpCodes.Ldnull);
                 worker.Emit(OpCodes.Ldftn, readFunc);
                 GenericInstanceType funcGenericInstance = funcRef.MakeGenericInstanceType(networkReaderRef, targetType);
                 MethodReference funcConstructorInstance = funcConstructorRef.MakeHostInstanceGeneric(assembly.MainModule, funcGenericInstance);
                 worker.Emit(OpCodes.Newobj, funcConstructorInstance);
 
-                // save it in Reader<T>.read
                 GenericInstanceType genericInstance = genericReaderClassRef.MakeGenericInstanceType(targetType);
                 FieldReference specializedField = fieldRef.SpecializeField(assembly.MainModule, genericInstance);
                 worker.Emit(OpCodes.Stsfld, specializedField);

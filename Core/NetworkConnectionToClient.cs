@@ -8,56 +8,33 @@ namespace Mirror
     [Serializable]
     public class NetworkConnectionToClient : NetworkConnection
     {
-        // rpcs are collected in a buffer, and then flushed out together.
-        // this way we don't need one NetworkMessage per rpc.
-        // => prepares for LocalWorldState as well.
-        // ensure max size when adding!
         readonly NetworkWriter reliableRpcs = new NetworkWriter();
         readonly NetworkWriter unreliableRpcs = new NetworkWriter();
 
         public virtual string address { get; private set; }
 
-        /// <summary>Unique identifier for this connection that is assigned by the transport layer.</summary>
-        // assigned by transport, this id is unique for every connection on server.
-        // clients don't know their own id and they don't know other client's ids.
         public readonly int connectionId;
 
-        /// <summary>NetworkIdentities that this connection can see</summary>
-        // TODO move to server's NetworkConnectionToClient?
         public readonly HashSet<NetworkIdentity> observing = new HashSet<NetworkIdentity>();
 
-        // unbatcher
         public Unbatcher unbatcher = new Unbatcher();
 
-        // server runs a time snapshot interpolation for each client's local time.
-        // this is necessary for client auth movement to still be smooth on the
-        // server for host mode.
-        // TODO move them along server's timeline in the future.
-        //      perhaps with an offset.
-        //      for now, keep compatibility by manually constructing a timeline.
         ExponentialMovingAverage driftEma;
-        ExponentialMovingAverage deliveryTimeEma; // average delivery time (standard deviation gives average jitter)
+        ExponentialMovingAverage deliveryTimeEma;
         public double remoteTimeline;
         public double remoteTimescale;
         double bufferTimeMultiplier = 2;
         double bufferTime => NetworkServer.sendInterval * bufferTimeMultiplier;
 
-        // <clienttime, snaps>
         readonly SortedList<double, TimeSnapshot> snapshots = new SortedList<double, TimeSnapshot>();
 
-        // scaled time: derived from single pipeline interpolation.
-        // no separate buffer/EMA needed since network conditions are the same.
         public double remoteTimelineScaled;
 
-        // Snapshot Buffer size limit to avoid ever growing list memory consumption attacks from clients.
         public int snapshotBufferSizeLimit = 64;
 
-        // ping for rtt (round trip time)
-        // useful for statistics, lag compensation, etc.
         double lastPingTime = 0;
         internal ExponentialMovingAverage _rtt = new ExponentialMovingAverage(NetworkTime.PingWindowSize);
 
-        /// <summary>Round trip time (in seconds) that it takes a message to go server->client->server.</summary>
         public double rtt => _rtt.Value;
 
         internal NetworkConnectionToClient() : base() { }
@@ -67,13 +44,9 @@ namespace Mirror
             connectionId = networkConnectionId;
             address = clientAddress;
 
-            // initialize EMA with 'emaDuration' seconds worth of history.
-            // 1 second holds 'sendRate' worth of values.
-            // multiplied by emaDuration gives n-seconds.
             driftEma = new ExponentialMovingAverage(NetworkServer.sendRate * NetworkClient.snapshotSettings.driftEmaDuration);
             deliveryTimeEma = new ExponentialMovingAverage(NetworkServer.sendRate * NetworkClient.snapshotSettings.deliveryTimeEmaDuration);
 
-            // buffer limit should be at least multiplier to have enough in there
             snapshotBufferSizeLimit = Mathf.Max((int)NetworkClient.snapshotSettings.bufferTimeMultiplier, snapshotBufferSizeLimit);
         }
 
@@ -81,23 +54,17 @@ namespace Mirror
 
         public void OnTimeSnapshot(TimeSnapshot snapshot)
         {
-            // protect against ever growing buffer size attacks
             if (snapshots.Count >= snapshotBufferSizeLimit) return;
 
-            // (optional) dynamic adjustment
             if (NetworkClient.snapshotSettings.dynamicAdjustment)
             {
-                // set bufferTime on the fly.
-                // shows in inspector for easier debugging :)
                 bufferTimeMultiplier = SnapshotInterpolation.DynamicAdjustment(
                     NetworkServer.sendInterval,
                     deliveryTimeEma.StandardDeviation,
                     NetworkClient.snapshotSettings.dynamicAdjustmentTolerance
                 );
-                // Debug.Log($"[Server]: {name} delivery std={serverDeliveryTimeEma.StandardDeviation} bufferTimeMult := {bufferTimeMultiplier} ");
             }
 
-            // insert into the server buffer & initialize / adjust / catchup
             SnapshotInterpolation.InsertAndAdjust(
                 snapshots,
                 NetworkClient.snapshotSettings.bufferLimit,
@@ -117,37 +84,24 @@ namespace Mirror
 
         public void UpdateTimeInterpolation()
         {
-            // timeline starts when the first snapshot arrives.
             if (snapshots.Count > 0)
             {
-                // progress local timeline.
                 SnapshotInterpolation.StepTime(Time.unscaledDeltaTime, ref remoteTimeline, remoteTimescale);
 
-                // progress local interpolation.
-                // TimeSnapshot doesn't interpolate anything.
-                // this is merely to keep removing older snapshots.
                 SnapshotInterpolation.StepInterpolation(snapshots, remoteTimeline, out TimeSnapshot from, out TimeSnapshot to, out double t);
-                // Debug.Log($"NetworkClient SnapshotInterpolation @ {localTimeline:F2} t={t:F2}");
 
-                // derive scaled time from the same interpolation factor.
                 remoteTimelineScaled = Mathd.LerpUnclamped(from.remoteScaledTime, to.remoteScaledTime, t);
             }
         }
 
-        // Send stage three: hand off to transport
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         protected override void SendToTransport(ArraySegment<byte> segment, int channelId = Channels.Reliable) =>
             Transport.active.ServerSend(connectionId, segment, channelId);
 
         protected virtual void UpdatePing()
         {
-            // localTime (double) instead of Time.time for accuracy over days
             if (NetworkTime.localTime >= lastPingTime + NetworkTime.PingInterval)
             {
-                // TODO it would be safer for the server to store the last N
-                // messages' timestamp and only send a message number.
-                // This way client's can't just modify the timestamp.
-                // predictedTime parameter is 0 because the server doesn't predict.
                 NetworkPingMessage pingMessage = new NetworkPingMessage(NetworkTime.localTime, 0);
                 Send(pingMessage, Channels.Unreliable);
                 lastPingTime = NetworkTime.localTime;
@@ -160,25 +114,14 @@ namespace Mirror
             base.Update();
         }
 
-        /// <summary>Disconnects this connection.</summary>
         public override void Disconnect()
         {
-            // set not ready and handle clientscene disconnect in any case
-            // (might be client or host mode here)
             isReady = false;
             reliableRpcs.Position = 0;
             unreliableRpcs.Position = 0;
             Transport.active.ServerDisconnect(connectionId);
-
-            // IMPORTANT: NetworkConnection.Disconnect() is NOT called for
-            // voluntary disconnects from the other end.
-            // -> so all 'on disconnect' cleanup code needs to be in
-            //    OnTransportDisconnect, where it's called for both voluntary
-            //    and involuntary disconnects!
         }
 
-        // return any unread batches' pooled writers to the pool.
-        // otherwise disconnecting with a non-empty unbatcher would leak them.
         public override void Cleanup()
         {
             base.Cleanup();
@@ -189,7 +132,6 @@ namespace Mirror
         {
             observing.Add(netIdentity);
 
-            // spawn identity for this conn
             NetworkServer.ShowForConnection(netIdentity, this);
         }
 
@@ -199,7 +141,6 @@ namespace Mirror
 
             if (!isDestroyed)
             {
-                // hide identity for this conn
                 NetworkServer.HideForConnection(netIdentity, this);
             }
         }
@@ -225,13 +166,11 @@ namespace Mirror
 
         internal void DestroyOwnedObjects()
         {
-            // create a copy because the list might be modified when destroying
             HashSet<NetworkIdentity> tmp = new HashSet<NetworkIdentity>(owned);
             foreach (NetworkIdentity netIdentity in tmp)
             {
                 if (netIdentity != null)
                 {
-                    // disown scene objects, destroy instantiated objects.
                     if (netIdentity.sceneId != 0)
                         netIdentity.RemoveClientOwner();
                     else
@@ -239,7 +178,6 @@ namespace Mirror
                 }
             }
 
-            // clear the hashset because we destroyed them all
             owned.Clear();
         }
     }

@@ -5,7 +5,6 @@ using UnityEngine;
 
 namespace Mirror.Weaver
 {
-    // not static, because ILPostProcessor is multithreaded
     public class WeaverTypes
     {
         public MethodReference ScriptableObjectCreateInstanceMethod;
@@ -25,16 +24,12 @@ namespace Mirror.Weaver
         public MethodReference NetworkServerGetActive;
         public MethodReference NetworkClientGetActive;
 
-        // custom attribute types
         public MethodReference InitSyncObjectReference;
 
-        // array segment
         public MethodReference ArraySegmentConstructorReference;
 
-        // Action<T,T> for SyncVar Hooks
         public MethodReference ActionT_T;
 
-        // syncvar
         public MethodReference generatedSyncVarSetter;
         public MethodReference generatedSyncVarSetter_GameObject;
         public MethodReference generatedSyncVarSetter_NetworkIdentity;
@@ -60,7 +55,6 @@ namespace Mirror.Weaver
         public TypeReference weaverFuseType;
         public MethodReference weaverFuseMethod;
 
-        // attributes
         public TypeDefinition initializeOnLoadMethodAttribute;
         public TypeDefinition runtimeInitializeOnLoadMethodAttribute;
 
@@ -70,10 +64,8 @@ namespace Mirror.Weaver
 
         public TypeReference Import(Type t) => assembly.MainModule.ImportReference(t);
 
-        // constructor resolves the types and stores them in fields
         public WeaverTypes(AssemblyDefinition assembly, Logger Log, ref bool WeavingFailed)
         {
-            // system types
             this.assembly = assembly;
 
             TypeReference ArraySegmentType = Import(typeof(ArraySegment<>));
@@ -136,7 +128,6 @@ namespace Mirror.Weaver
                 ref WeavingFailed);
 
             TypeReference unityDebug = Import(typeof(UnityEngine.Debug));
-            // these have multiple methods with same name, so need to check parameters too
             logErrorReference = Resolvers.ResolveMethod(unityDebug, assembly, Log, md =>
                 md.Name == "LogError" &&
                 md.Parameters.Count == 1 &&
@@ -164,16 +155,12 @@ namespace Mirror.Weaver
             }),
             ref WeavingFailed);
 
-            // [InitializeOnLoadMethod]
-            // 'UnityEditor' is not available in builds.
-            // we can only import this attribute if we are in an Editor assembly.
             if (Helpers.IsEditorAssembly(assembly))
             {
                 TypeReference initializeOnLoadMethodAttributeRef = Import(typeof(InitializeOnLoadMethodAttribute));
                 initializeOnLoadMethodAttribute = initializeOnLoadMethodAttributeRef.Resolve();
             }
 
-            // [RuntimeInitializeOnLoadMethod]
             TypeReference runtimeInitializeOnLoadMethodAttributeRef = Import(typeof(RuntimeInitializeOnLoadMethodAttribute));
             runtimeInitializeOnLoadMethodAttribute = runtimeInitializeOnLoadMethodAttributeRef.Resolve();
         }

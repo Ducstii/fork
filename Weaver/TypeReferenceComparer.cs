@@ -3,7 +3,6 @@ using Mono.CecilX;
 
 namespace Mirror.Weaver
 {
-    // Compares TypeReference using FullName
     public class TypeReferenceComparer : IEqualityComparer<TypeReference>
     {
         public bool Equals(TypeReference x, TypeReference y) =>

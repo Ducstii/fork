@@ -6,16 +6,12 @@ namespace Mirror
 {
     public class SyncIDictionary<TKey, TValue> : SyncObject, IDictionary<TKey, TValue>, IReadOnlyDictionary<TKey, TValue>
     {
-        /// <summary>This is called after the item is added with TKey</summary>
         public Action<TKey> OnAdd;
 
-        /// <summary>This is called after the item is changed with TKey. TValue is the OLD item</summary>
         public Action<TKey, TValue> OnSet;
 
-        /// <summary>This is called after the item is removed with TKey. TValue is the OLD item</summary>
         public Action<TKey, TValue> OnRemove;
 
-        /// <summary>This is called before the data is cleared</summary>
         public Action OnClear;
 
         public enum Operation : byte
@@ -26,12 +22,6 @@ namespace Mirror
             OP_CLEAR
         }
 
-        /// <summary>
-        /// This is called for all changes to the Dictionary.
-        /// <para>For OP_ADD, TValue is the NEW value of the entry.</para>
-        /// <para>For OP_SET and OP_REMOVE, TValue is the OLD value of the entry.</para>
-        /// <para>For OP_CLEAR, both TKey and TValue are default.</para>
-        /// </summary>
         public Action<Operation, TKey, TValue> OnChange;
 
         protected readonly IDictionary<TKey, TValue> objects;
@@ -51,17 +41,8 @@ namespace Mirror
             internal TValue item;
         }
 
-        // list of changes.
-        // -> insert/delete/clear is only ONE change
-        // -> changing the same slot 10x causes 10 changes.
-        // -> note that this grows until next sync(!)
-        // TODO Dictionary<key, change> to avoid ever growing changes / redundant changes!
         readonly List<Change> changes = new List<Change>();
 
-        // how many changes we need to ignore
-        // this is needed because when we initialize the list,
-        // we might later receive changes that have already been applied
-        // so we need to skip them
         int changesAhead;
 
         public ICollection<TKey> Keys => objects.Keys;
@@ -74,7 +55,6 @@ namespace Mirror
 
         public override void OnSerializeAll(NetworkWriter writer)
         {
-            // if init, write the full list content
             writer.WriteUInt((uint)objects.Count);
 
             foreach (KeyValuePair<TKey, TValue> syncItem in objects)
@@ -83,16 +63,11 @@ namespace Mirror
                 writer.Write(syncItem.Value);
             }
 
-            // all changes have been applied already
-            // thus the client will need to skip all the pending changes
-            // or they would be applied again.
-            // So we write how many changes are pending
             writer.WriteUInt((uint)changes.Count);
         }
 
         public override void OnSerializeDelta(NetworkWriter writer)
         {
-            // write all the queued up changes
             writer.WriteUInt((uint)changes.Count);
 
             for (int i = 0; i < changes.Count; i++)
@@ -118,7 +93,6 @@ namespace Mirror
 
         public override void OnDeserializeAll(NetworkReader reader)
         {
-            // if init,  write the full list content
             int count = (int)reader.ReadUInt();
 
             objects.Clear();
@@ -131,9 +105,6 @@ namespace Mirror
                 objects.Add(key, obj);
             }
 
-            // We will need to skip all these changes
-            // the next time the list is synchronized
-            // because they have already been applied
             changesAhead = (int)reader.ReadUInt();
         }
 
@@ -145,8 +116,6 @@ namespace Mirror
             {
                 Operation operation = (Operation)reader.ReadByte();
 
-                // apply the operation only if it is a new change
-                // that we have not applied yet
                 bool apply = changesAhead == 0;
                 TKey key = default;
                 TValue item = default;
@@ -160,54 +129,29 @@ namespace Mirror
                         item = reader.Read<TValue>();
                         if (apply)
                         {
-                            // Check if key exists to determine if this is ADD or SET
                             if (objects.TryGetValue(key, out oldItem))
                             {
-                                objects[key] = item; // assign after TryGetValue
-                                // add dirty + changes.
-                                // ClientToServer needs to set dirty in server OnDeserialize.
-                                // no access check: server OnDeserialize can always
-                                // write, even for ClientToServer (for broadcasting).
-                                // ALWAYS call AddOperation - it decides internally whether to fire Actions
+                                objects[key] = item;
                                 AddOperation(Operation.OP_SET, key, item, oldItem, checkAccess: false, shouldApplyChanges: true);
                             }
                             else
                             {
-                                objects[key] = item; // assign after TryGetValue
-                                // add dirty + changes.
-                                // ClientToServer needs to set dirty in server OnDeserialize.
-                                // no access check: server OnDeserialize can always
-                                // write, even for ClientToServer (for broadcasting).
-                                // ALWAYS call AddOperation - it decides internally whether to fire Actions
+                                objects[key] = item;
                                 AddOperation(Operation.OP_ADD, key, item, default, checkAccess: false, shouldApplyChanges: true);
                             }
                         }
                         else
                         {
-                            // Not applying data, but may need to fire Actions for host initial spawn
-                            // Get oldItem if it exists for SET operation Action
                             objects.TryGetValue(key, out oldItem);
 
-                            // add dirty + changes.
-                            // ClientToServer needs to set dirty in server OnDeserialize.
-                            // no access check: server OnDeserialize can always
-                            // write, even for ClientToServer (for broadcasting).
-                            // Fire appropriate Action based on operation read from wire
                             AddOperation(operation, key, item, oldItem, checkAccess: false, shouldApplyChanges: false);
                         }
                         break;
 
                     case Operation.OP_CLEAR:
-                        // add dirty + changes.
-                        // ClientToServer needs to set dirty in server OnDeserialize.
-                        // no access check: server OnDeserialize can always
-                        // write, even for ClientToServer (for broadcasting).
-                        // IMPORTANT: Call AddOperation BEFORE clearing so users can iterate the dictionary
-                        // in OnClear Action before items are wiped
                         AddOperation(Operation.OP_CLEAR, default, default, default, checkAccess: false, shouldApplyChanges: apply);
                         if (apply)
                         {
-                            // clear after invoking the Action
                             objects.Clear();
                         }
                         break;
@@ -219,23 +163,12 @@ namespace Mirror
                             if (objects.TryGetValue(key, out oldItem))
                             {
                                 objects.Remove(key);
-                                // add dirty + changes.
-                                // ClientToServer needs to set dirty in server OnDeserialize.
-                                // no access check: server OnDeserialize can always
-                                // write, even for ClientToServer (for broadcasting).
-                                // ALWAYS call AddOperation - it decides internally whether to fire Actions
                                 AddOperation(Operation.OP_REMOVE, key, oldItem, oldItem, checkAccess: false, shouldApplyChanges: true);
                             }
                         }
                         else
                         {
-                            // Not applying, but may need to fire Actions for host initial spawn
-                            // Get oldItem if it exists for Action
                             objects.TryGetValue(key, out oldItem);
-                            // add dirty + changes.
-                            // ClientToServer needs to set dirty in server OnDeserialize.
-                            // no access check: server OnDeserialize can always
-                            // write, even for ClientToServer (for broadcasting).
                             AddOperation(Operation.OP_REMOVE, key, oldItem, oldItem, checkAccess: false, shouldApplyChanges: false);
                         }
                         break;
@@ -243,14 +176,11 @@ namespace Mirror
 
                 if (!apply)
                 {
-                    // we just skipped this change
                     changesAhead--;
                 }
             }
         }
 
-        // throw away all the changes
-        // this should be called after a successful sync
         public override void ClearChanges() => changes.Clear();
 
         public override void Reset()
@@ -331,8 +261,6 @@ namespace Mirror
         public void Clear()
         {
             AddOperation(Operation.OP_CLEAR, default, default, default, true, true);
-            // clear after invoking the callback so users can iterate the dictionary
-            // and take appropriate action on the items before they are wiped.
             objects.Clear();
         }
 
@@ -348,19 +276,15 @@ namespace Mirror
                 item = item
             };
 
-            // Only record changes if we actually applied data to the collection
             if (shouldApplyChanges && IsRecording())
             {
                 changes.Add(change);
                 OnDirty?.Invoke();
             }
 
-            // Decide whether to fire Actions
             bool hostInitialSpawnInHostMode = NetworkServer.activeHost && networkBehaviour.netIdentity.hostInitialSpawn;
             bool shouldFireActions = shouldApplyChanges || hostInitialSpawnInHostMode;
 
-            // IMPORTANT:  For ServerToClient mode, only fire Actions if object is visible to host client
-            // This prevents Actions from firing at spawn for objects out of AOI range
             if (shouldFireActions && NetworkServer.activeHost && networkBehaviour.syncDirection == SyncDirection.ServerToClient)
             {
                 shouldFireActions = NetworkClient.spawned.ContainsKey(networkBehaviour.netIdentity.netId);
@@ -368,12 +292,8 @@ namespace Mirror
 
             if (shouldFireActions)
             {
-                // Defer Actions during initial spawn on pure client to eliminate
-                // cross-object reference race conditions. All objects will be in
-                // NetworkClient.spawned before any Actions fire.
                 if (NetworkClient.active && !NetworkServer.active && !NetworkClient.isSpawnFinished)
                 {
-                    // Capture values in closure for deferred execution
                     Operation capturedOp = op;
                     TKey capturedKey = key;
                     TValue capturedItem = item;
@@ -384,7 +304,6 @@ namespace Mirror
                 }
                 else
                 {
-                    // Normal:  invoke immediately (host mode, server, or after spawn finished)
                     InvokeActions(op, key, item, oldItem);
                 }
             }

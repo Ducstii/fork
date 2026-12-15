@@ -1,14 +1,9 @@
-// manual delta compression for some types.
-//    varint(b-a)
-// Mirror can't use Mirror II's bit-tree delta compression.
 using System.Runtime.CompilerServices;
 
 namespace Mirror
 {
     public static class DeltaCompression
     {
-        // delta (usually small), then zigzag varint to support +- changes
-        // parameter order: (last, current) makes most sense (Q3 does this too).
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Compress(NetworkWriter writer, long last, long current) =>
             Compression.CompressVarInt(writer, current - last);
@@ -17,7 +12,6 @@ namespace Mirror
         public static long Decompress(NetworkReader reader, long last) =>
             last + Compression.DecompressVarInt(reader);
 
-        // delta (usually small), then zigzag varint to support +- changes
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Compress(NetworkWriter writer, Vector3Long last, Vector3Long current)
         {
@@ -26,7 +20,6 @@ namespace Mirror
             Compress(writer, last.z, current.z);
         }
 
-        // delta (usually small), then zigzag varint to support +- changes
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public static void Compress(NetworkWriter writer, Vector4Long last, Vector4Long current)
         {

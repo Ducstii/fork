@@ -1,4 +1,3 @@
-// Injects server/client active checks for [Server/Client] attributes
 using Mono.CecilX;
 using Mono.CecilX.Cil;
 
@@ -114,7 +113,6 @@ namespace Mirror.Weaver
             worker.InsertBefore(top, worker.Create(OpCodes.Ret));
         }
 
-        // this is required to early-out from a function with "ref" or "out" parameters
         static void InjectGuardParameters(MethodDefinition md, ILProcessor worker, Instruction top)
         {
             int offset = md.Resolve().IsStatic ? 0 : 1;
@@ -123,14 +121,6 @@ namespace Mirror.Weaver
                 ParameterDefinition param = md.Parameters[index];
                 if (param.IsOut)
                 {
-                    // this causes IL2CPP build issues with generic out parameters:
-                    // https://github.com/MirrorNetworking/Mirror/issues/3482
-                    // TypeReference elementType = param.ParameterType.GetElementType();
-                    //
-                    // instead we need to use ElementType not GetElementType()
-                    //   GetElementType() will get the element type of the inner elementType
-                    //   which will return wrong type for arrays and generic
-                    // credit: JamesFrowen
                     ByReferenceType byRefType = (ByReferenceType)param.ParameterType;
                     TypeReference elementType = byRefType.ElementType;
 
@@ -146,7 +136,6 @@ namespace Mirror.Weaver
             }
         }
 
-        // this is required to early-out from a function with a return value.
         static void InjectGuardReturnValue(MethodDefinition md, ILProcessor worker, Instruction top)
         {
             if (!md.ReturnType.Is(typeof(void)))

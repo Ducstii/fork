@@ -3,9 +3,6 @@ using UnityEngine;
 
 namespace Mirror
 {
-    /// <summary>
-    /// Component that will display the clients ping in milliseconds
-    /// </summary>
     [DisallowMultipleComponent]
     [AddComponentMenu("Network/Network Ping Display")]
     [HelpURL("https://mirror-networking.gitbook.io/docs/components/network-ping-display")]
@@ -19,10 +16,8 @@ namespace Mirror
 #if !UNITY_SERVER || UNITY_EDITOR
         void OnGUI()
         {
-            // only while client is active
             if (!NetworkClient.active) return;
 
-            // show stats in bottom right corner, right aligned
             GUI.color = color;
             Rect rect = new Rect(Screen.width - width - padding, Screen.height - height - padding, width, height);
             GUILayout.BeginArea(rect);

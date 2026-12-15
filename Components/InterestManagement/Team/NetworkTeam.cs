@@ -1,5 +1,4 @@
-﻿// simple component that holds team information
-using System;
+﻿using System;
 using UnityEngine;
 
 namespace Mirror
@@ -27,7 +26,6 @@ namespace Mirror
                 string oldTeam = _teamId;
                 _teamId = value;
 
-                //Only inform the AOI if this netIdentity has been spawned(isServer) and only if using a TeamInterestManagement
                 if (isServer && NetworkServer.aoi is TeamInterestManagement teamInterestManagement)
                     teamInterestManagement.OnTeamChanged(this, oldTeam);
             }

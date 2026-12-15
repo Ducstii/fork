@@ -2,7 +2,6 @@ using Mono.CecilX;
 
 namespace Mirror.Weaver
 {
-    // only shows warnings in case we use SyncVars etc. for MonoBehaviour.
     static class MonoBehaviourProcessor
     {
         public static void Process(Logger Log, TypeDefinition td, ref bool WeavingFailed)
@@ -13,7 +12,6 @@ namespace Mirror.Weaver
 
         static void ProcessSyncVars(Logger Log, TypeDefinition td, ref bool WeavingFailed)
         {
-            // find syncvars
             foreach (FieldDefinition fd in td.Fields)
             {
                 if (fd.HasCustomAttribute<SyncVarAttribute>())
@@ -32,7 +30,6 @@ namespace Mirror.Weaver
 
         static void ProcessMethods(Logger Log, TypeDefinition td, ref bool WeavingFailed)
         {
-            // find command and RPC functions
             foreach (MethodDefinition md in td.Methods)
             {
                 if (md.HasCustomAttribute<CommandAttribute>())

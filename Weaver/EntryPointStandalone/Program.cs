@@ -1,5 +1,3 @@
-// Weaves an assembly outside Unity, the way ILPostProcessorHook does inside it:
-//   Mirror.Weaver <assembly.dll> <folder with its references> [<more folders>]
 using System;
 using System.IO;
 using System.Linq;
@@ -15,9 +13,6 @@ namespace Mirror.Weaver
             string path = args[0];
             string[] folders = args.Skip(1).ToArray();
 
-            // WeaverTypes uses typeof() on Mirror and UnityEngine types, which
-            // loads those assemblies into this process. loaded from memory so
-            // that the file we are about to overwrite is not locked.
             AssemblyLoadContext.Default.Resolving += (context, name) =>
             {
                 string file = Path.GetFileNameWithoutExtension(path) == name.Name
@@ -30,17 +25,13 @@ namespace Mirror.Weaver
             using (AssemblyDefinition assembly = AssemblyDefinition.ReadAssembly(new MemoryStream(File.ReadAllBytes(path)), new ReaderParameters
             {
                 AssemblyResolver = resolver,
-                // fixes typeof() references pointing at System.Private.CoreLib
                 ReflectionImporterProvider = new ILPostProcessorReflectionImporterProvider()
             }))
             {
-                // process Mirror, or anything that references Mirror
                 if (assembly.Name.Name != Weaver.MirrorAssemblyName &&
                     assembly.MainModule.AssemblyReferences.All(reference => reference.Name != Weaver.MirrorAssemblyName))
                     return 0;
 
-                // resolving a Mirror.dll type while weaving Mirror.dll needs
-                // the AssemblyDefinition itself.
                 resolver.Add(assembly);
 
                 StandaloneLogger log = new StandaloneLogger();
@@ -49,7 +40,6 @@ namespace Mirror.Weaver
 
                 if (modified)
                 {
-                    // weaving Mirror.dll adds a reference to Mirror.dll itself
                     AssemblyNameReference self = assembly.MainModule.AssemblyReferences.FirstOrDefault(reference => reference.Name == assembly.Name.Name);
                     if (self != null)
                         assembly.MainModule.AssemblyReferences.Remove(self);
@@ -65,7 +55,6 @@ namespace Mirror.Weaver
     {
         public StandaloneAssemblyResolver(string[] folders)
         {
-            // only look where we are told to
             foreach (string folder in GetSearchDirectories())
                 RemoveSearchDirectory(folder);
             foreach (string folder in folders)

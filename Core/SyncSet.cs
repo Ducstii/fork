@@ -6,13 +6,10 @@ namespace Mirror
 {
     public class SyncSet<T> : SyncObject, ISet<T>
     {
-        /// <summary>This is called after the item is added. T is the new item.</summary>
         public Action<T> OnAdd;
 
-        /// <summary>This is called after the item is removed. T is the OLD item</summary>
         public Action<T> OnRemove;
 
-        /// <summary>This is called BEFORE the data is cleared</summary>
         public Action OnClear;
 
         public enum Operation : byte
@@ -22,12 +19,6 @@ namespace Mirror
             OP_CLEAR
         }
 
-        /// <summary>
-        /// This is called for all changes to the Set.
-        /// <para>For OP_ADD, T is the NEW value of the entry.</para>
-        /// <para>For OP_REMOVE, T is the OLD value of the entry.</para>
-        /// <para>For OP_CLEAR, T is default.</para>
-        /// </summary>
         public Action<Operation, T> OnChange;
 
         protected readonly ISet<T> objects;
@@ -41,17 +32,8 @@ namespace Mirror
             internal T item;
         }
 
-        // list of changes.
-        // -> insert/delete/clear is only ONE change
-        // -> changing the same slot 10x caues 10 changes.
-        // -> note that this grows until next sync(!)
-        // TODO Dictionary<key, change> to avoid ever growing changes / redundant changes!
         readonly List<Change> changes = new List<Change>();
 
-        // how many changes we need to ignore
-        // this is needed because when we initialize the list,
-        // we might later receive changes that have already been applied
-        // so we need to skip them
         int changesAhead;
 
         public SyncSet(ISet<T> objects)
@@ -66,8 +48,6 @@ namespace Mirror
             objects.Clear();
         }
 
-        // throw away all the changes
-        // this should be called after a successful sync
         public override void ClearChanges() => changes.Clear();
 
         void AddOperation(Operation op, T oldItem, T newItem, bool checkAccess, bool shouldApplyChanges)
@@ -101,19 +81,15 @@ namespace Mirror
                     break;
             }
 
-            // Only record changes if we actually applied data to the collection
             if (shouldApplyChanges && IsRecording())
             {
                 changes.Add(change);
                 OnDirty?.Invoke();
             }
 
-            // Decide whether to fire Actions
             bool hostInitialSpawnInHostMode = NetworkServer.activeHost && networkBehaviour.netIdentity.hostInitialSpawn;
             bool shouldFireActions = shouldApplyChanges || hostInitialSpawnInHostMode;
 
-            // IMPORTANT: For ServerToClient mode, only fire Actions if object is visible to host client
-            // This prevents Actions from firing at spawn for objects out of AOI range
             if (shouldFireActions && NetworkServer.activeHost && networkBehaviour.syncDirection == SyncDirection.ServerToClient)
             {
                 shouldFireActions = NetworkClient.spawned.ContainsKey(networkBehaviour.netIdentity.netId);
@@ -121,12 +97,8 @@ namespace Mirror
 
             if (shouldFireActions)
             {
-                // Defer Actions during initial spawn on pure client to eliminate
-                // cross-object reference race conditions.  All objects will be in
-                // NetworkClient.spawned before any Actions fire.
                 if (NetworkClient.active && !NetworkServer.active && !NetworkClient.isSpawnFinished)
                 {
-                    // Capture values in closure for deferred execution
                     Operation capturedOp = op;
                     T capturedOld = oldItem;
                     T capturedNew = newItem;
@@ -136,7 +108,6 @@ namespace Mirror
                 }
                 else
                 {
-                    // Normal: invoke immediately (host mode, server, or after spawn finished)
                     InvokeActions(op, oldItem, newItem);
                 }
             }
@@ -165,22 +136,16 @@ namespace Mirror
 
         public override void OnSerializeAll(NetworkWriter writer)
         {
-            // if init,  write the full list content
             writer.WriteUInt((uint)objects.Count);
 
             foreach (T obj in objects)
                 writer.Write(obj);
 
-            // all changes have been applied already
-            // thus the client will need to skip all the pending changes
-            // or they would be applied again.
-            // So we write how many changes are pending
             writer.WriteUInt((uint)changes.Count);
         }
 
         public override void OnSerializeDelta(NetworkWriter writer)
         {
-            // write all the queued up changes
             writer.WriteUInt((uint)changes.Count);
 
             for (int i = 0; i < changes.Count; i++)
@@ -204,7 +169,6 @@ namespace Mirror
 
         public override void OnDeserializeAll(NetworkReader reader)
         {
-            // if init,  write the full list content
             int count = (int)reader.ReadUInt();
 
             objects.Clear();
@@ -216,9 +180,6 @@ namespace Mirror
                 objects.Add(obj);
             }
 
-            // We will need to skip all these changes
-            // the next time the list is synchronized
-            // because they have already been applied
             changesAhead = (int)reader.ReadUInt();
         }
 
@@ -230,8 +191,6 @@ namespace Mirror
             {
                 Operation operation = (Operation)reader.ReadByte();
 
-                // apply the operation only if it is a new change
-                // that we have not applied yet
                 bool apply = changesAhead == 0;
                 T oldItem = default;
                 T newItem = default;
@@ -244,11 +203,6 @@ namespace Mirror
                         {
                             objects.Add(newItem);
                         }
-                        // add dirty + changes.
-                        // ClientToServer needs to set dirty in server OnDeserialize.
-                        // no access check: server OnDeserialize can always
-                        // write, even for ClientToServer (for broadcasting).
-                        // ALWAYS call AddOperation - it decides internally whether to fire Actions
                         AddOperation(Operation.OP_ADD, default, newItem, checkAccess: false, shouldApplyChanges: apply);
                         break;
 
@@ -258,25 +212,13 @@ namespace Mirror
                         {
                             objects.Remove(oldItem);
                         }
-                        // add dirty + changes.
-                        // ClientToServer needs to set dirty in server OnDeserialize.
-                        // no access check: server OnDeserialize can always
-                        // write, even for ClientToServer (for broadcasting).
-                        // ALWAYS call AddOperation - it decides internally whether to fire Actions
                         AddOperation(Operation.OP_REMOVE, oldItem, default, checkAccess: false, shouldApplyChanges: apply);
                         break;
 
                     case Operation.OP_CLEAR:
-                        // add dirty + changes.
-                        // ClientToServer needs to set dirty in server OnDeserialize.
-                        // no access check: server OnDeserialize can always
-                        // write, even for ClientToServer (for broadcasting).
-                        // IMPORTANT:  Call AddOperation BEFORE clearing so users can iterate the set
-                        // in OnClear Action before items are wiped
                         AddOperation(Operation.OP_CLEAR, default, default, checkAccess: false, shouldApplyChanges: apply);
                         if (apply)
                         {
-                            // clear after invoking the Action
                             objects.Clear();
                         }
                         break;
@@ -284,7 +226,6 @@ namespace Mirror
 
                 if (!apply)
                 {
-                    // we just skipped this change
                     changesAhead--;
                 }
             }
@@ -309,8 +250,6 @@ namespace Mirror
         public void Clear()
         {
             AddOperation(Operation.OP_CLEAR, true);
-            // clear after invoking the callback so users can iterate the set
-            // and take appropriate action on the items before they are wiped.
             objects.Clear();
         }
 
@@ -340,7 +279,6 @@ namespace Mirror
                 return;
             }
 
-            // remove every element in other from this
             foreach (T element in other)
                 Remove(element);
         }
@@ -377,7 +315,6 @@ namespace Mirror
 
         public bool SetEquals(IEnumerable<T> other) => objects.SetEquals(other);
 
-        // custom implementation so we can do our own Clear/Add/Remove for delta
         public void SymmetricExceptWith(IEnumerable<T> other)
         {
             if (other == this)
@@ -388,7 +325,6 @@ namespace Mirror
                         Add(element);
         }
 
-        // custom implementation so we can do our own Clear/Add/Remove for delta
         public void UnionWith(IEnumerable<T> other)
         {
             if (other != this)
@@ -402,7 +338,6 @@ namespace Mirror
         public SyncHashSet() : this(EqualityComparer<T>.Default) { }
         public SyncHashSet(IEqualityComparer<T> comparer) : base(new HashSet<T>(comparer ?? EqualityComparer<T>.Default)) { }
 
-        // allocation free enumerator
         public new HashSet<T>.Enumerator GetEnumerator() => ((HashSet<T>)objects).GetEnumerator();
     }
 
@@ -411,7 +346,6 @@ namespace Mirror
         public SyncSortedSet() : this(Comparer<T>.Default) { }
         public SyncSortedSet(IComparer<T> comparer) : base(new SortedSet<T>(comparer ?? Comparer<T>.Default)) { }
 
-        // allocation free enumerator
         public new SortedSet<T>.Enumerator GetEnumerator() => ((SortedSet<T>)objects).GetEnumerator();
     }
 }

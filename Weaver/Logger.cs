@@ -2,7 +2,6 @@ using Mono.CecilX;
 
 namespace Mirror.Weaver
 {
-    // not static, because ILPostProcessor is multithreaded
     public interface Logger
     {
         void Warning(string message);

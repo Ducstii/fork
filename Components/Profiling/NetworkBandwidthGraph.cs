@@ -9,14 +9,12 @@ namespace Mirror
 
         void Start()
         {
-            // Ordering, Awake happens before NetworkDiagnostics reset
             NetworkDiagnostics.InMessageEvent += OnReceive;
             NetworkDiagnostics.OutMessageEvent += OnSend;
         }
 
         void OnEnable()
         {
-            // If we've been inactive, clear counter
             dataIn = 0;
             dataOut = 0;
         }
@@ -75,8 +73,8 @@ namespace Mirror
             if (CategoryColors.Length != 2)
                 CategoryColors = new[]
                 {
-                    Color.red,  // min
-                    Color.green // max
+                    Color.red,
+                    Color.green
                 };
 
             IsStacked = false;

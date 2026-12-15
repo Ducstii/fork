@@ -1,35 +1,19 @@
-// remote statistics panel from Mirror II to show connections, load, etc.
-// server syncs statistics to clients if authenticated.
-//
-// attach this to a player.
-// requires NetworkStatistics component on the Network object.
-//
-// Unity's OnGUI is the easiest to use solution at the moment.
-// * playfab is super complex to set up
-// * http servers would be nice, but still need to open ports, live refresh, etc
-//
-// for safety reasons, let's keep this read-only.
-// at least until there's safe authentication.
 using System;
 using System.IO;
 using UnityEngine;
 
 namespace Mirror
 {
-    // server -> client
     struct Stats
     {
-        // general
         public int    connections;
         public double uptime;
         public int    configuredTickRate;
         public int    actualTickRate;
 
-        // traffic
         public long sentBytesPerSecond;
         public long receiveBytesPerSecond;
 
-        // cpu
         public float  serverTickInterval;
         public double fullUpdateAvg;
         public double serverEarlyAvg;
@@ -37,17 +21,13 @@ namespace Mirror
         public double transportEarlyAvg;
         public double transportLateAvg;
 
-        // C# boilerplate
         public Stats(
-            // general
             int connections,
             double uptime,
             int configuredTickRate,
             int actualTickRate,
-            // traffic
             long sentBytesPerSecond,
             long receiveBytesPerSecond,
-            // cpu
             float  serverTickInterval,
             double fullUpdateAvg,
             double serverEarlyAvg,
@@ -56,17 +36,14 @@ namespace Mirror
             double transportLateAvg
         )
         {
-            // general
             this.connections        = connections;
             this.uptime             = uptime;
             this.configuredTickRate = configuredTickRate;
             this.actualTickRate     = actualTickRate;
 
-            // traffic
             this.sentBytesPerSecond = sentBytesPerSecond;
             this.receiveBytesPerSecond = receiveBytesPerSecond;
 
-            // cpu
             this.serverTickInterval = serverTickInterval;
             this.fullUpdateAvg = fullUpdateAvg;
             this.serverEarlyAvg = serverEarlyAvg;
@@ -76,15 +53,10 @@ namespace Mirror
         }
     }
 
-    // [RequireComponent(typeof(NetworkStatistics))] <- needs to be on Network GO, not on NI
     public class RemoteStatistics : NetworkBehaviour
     {
-        // components ("fake statics" for similar API)
         protected NetworkStatistics NetworkStatistics;
 
-        // broadcast to client.
-        // stats are quite huge, let's only send every few seconds via TargetRpc.
-        // instead of sending multiple times per second via NB.OnSerialize.
         [Tooltip("Send stats every 'interval' seconds to client.")]
         public float sendInterval = 1;
         double           lastSendTime;
@@ -94,32 +66,22 @@ namespace Mirror
         public KeyCode hotKey     = KeyCode.BackQuote;
         Rect           windowRect = new Rect(0, 0, 400, 400);
 
-        // password can't be stored in code or in Unity project.
-        // it would be available in clients otherwise.
-        // this is not perfectly secure. that's why RemoteStatistics is read-only.
         [Header("Authentication")]
         public string passwordFile = "remote_statistics.txt";
         [Tooltip("Set to false to skip password input and authentication on client and server.")]
-        public bool requiresPasswordAuth = true; // false to skip password input and checks
-        protected bool         serverAuthenticated;   // client needs to authenticate
-        protected bool         clientAuthenticated;   // show GUI until authenticated
-        protected string       serverPassword = null; // null means not found, auth impossible
-        protected string       clientPassword = "";   // for GUI
+        public bool requiresPasswordAuth = true;
+        protected bool         serverAuthenticated;
+        protected bool         clientAuthenticated;
+        protected string       serverPassword = null;
+        protected string       clientPassword = "";
 
-        // statistics synced to client
         Stats stats;
 
         void LoadPassword()
         {
-            // TODO only load once, not for all players?
-            // let's avoid static state for now.
-
-            // load the password
             string path = Path.GetFullPath(passwordFile);
             if (File.Exists(path))
             {
-                // don't spam the server logs for every player's loaded file
-                // Debug.Log($"RemoteStatistics: loading password file: {path}");
                 try
                 {
                     serverPassword = File.ReadAllText(path);
@@ -141,8 +103,6 @@ namespace Mirror
             syncMode = SyncMode.Owner;
         }
 
-        // make sure to call base function when overwriting!
-        // public so it can also be called from tests (and be overwritten by users)
         public override void OnStartServer()
         {
             NetworkStatistics = NetworkManager.singleton.GetComponent<NetworkStatistics>();
@@ -150,25 +110,21 @@ namespace Mirror
 
             if (!requiresPasswordAuth)
             {
-                // auto authenticate if requiring password is false
                 serverAuthenticated = true;
             }
             else
             {
-                // server needs to load the password
                 LoadPassword();
             }
         }
 
         public override void OnStartLocalPlayer()
         {
-            // center the window initially
             windowRect.x = Screen.width  / 2 - windowRect.width  / 2;
             windowRect.y = Screen.height / 2 - windowRect.height / 2;
 
             if (!requiresPasswordAuth)
             {
-                // auto authenticate if requiring password is false
                 clientAuthenticated = true;
             }
         }
@@ -176,7 +132,6 @@ namespace Mirror
         [TargetRpc]
         void TargetRpcSync(Stats v)
         {
-            // store stats and flag as authenticated
             clientAuthenticated = true;
             stats = v;
         }
@@ -184,8 +139,6 @@ namespace Mirror
         [Command]
         public void CmdAuthenticate(string v)
         {
-            // was a valid password loaded on the server,
-            // and did the client send the correct one?
             if (!string.IsNullOrWhiteSpace(serverPassword) &&
                 serverPassword.Equals(v))
             {
@@ -196,33 +149,27 @@ namespace Mirror
 
         void UpdateServer()
         {
-            // only sync if client has authenticated on the server
             if (!serverAuthenticated) return;
 
-            // NetworkTime.localTime has defines for 2019 / 2020 compatibility
             if (NetworkTime.localTime >= lastSendTime + sendInterval)
             {
                 lastSendTime = NetworkTime.localTime;
 
-                // target rpc to owner client
                 TargetRpcSync(new Stats(
-                    // general
                     NetworkServer.connections.Count,
                     NetworkTime.time,
                     NetworkServer.tickRate,
                     NetworkServer.actualTickRate,
 
-                    // traffic
                     NetworkStatistics.serverSentBytesPerSecond,
                     NetworkStatistics.serverReceivedBytesPerSecond,
 
-                    // cpu
                     NetworkServer.tickInterval,
                     NetworkServer.fullUpdateDuration.average,
                     NetworkServer.earlyUpdateDuration.average,
                     NetworkServer.lateUpdateDuration.average,
-                    0, // TODO ServerTransport.earlyUpdateDuration.average,
-                    0 // TODO ServerTransport.lateUpdateDuration.average
+                    0,
+                    0
                 ));
             }
         }
@@ -249,7 +196,6 @@ namespace Mirror
             windowRect = Utils.KeepInScreen(windowRect);
         }
 
-        // Text: value
         void GUILayout_TextAndValue(string text, string value)
         {
             GUILayout.BeginHorizontal();
@@ -259,17 +205,12 @@ namespace Mirror
             GUILayout.EndHorizontal();
         }
 
-        // fake a progress bar via horizontal scroll bar with ratio as width
         void GUILayout_ProgressBar(double ratio, int width)
         {
-            // clamp ratio, otherwise >1 would make it extremely large
             ratio = Mathd.Clamp01(ratio);
             GUILayout.HorizontalScrollbar(0, (float)ratio, 0, 1, GUILayout.Width(width));
         }
 
-        // need to specify progress bar & caption width,
-        // otherwise differently sized captions would always misalign the
-        // progress bars.
         void GUILayout_TextAndProgressBar(string text, double ratio, int progressbarWidth, string caption, int captionWidth, Color captionColor)
         {
             GUILayout.BeginHorizontal();
@@ -277,7 +218,6 @@ namespace Mirror
             GUILayout.FlexibleSpace();
             GUILayout_ProgressBar(ratio, progressbarWidth);
 
-            // coloring the caption is enough. otherwise it's too much.
             GUI.color = captionColor;
             GUILayout.Label(caption, GUILayout.Width(captionWidth));
             GUI.color = Color.white;
@@ -287,23 +227,13 @@ namespace Mirror
 
         void GUI_Authenticate()
         {
-            GUILayout.BeginVertical("Box"); // start general
+            GUILayout.BeginVertical("Box");
             GUILayout.Label("<b>Authentication</b>");
 
-            // warning if insecure connection
-            // if (ClientTransport.IsEncrypted())
-            // {
-            //     GUILayout.Label("<i>Connection is encrypted!</i>");
-            // }
-            // else
-            // {
                 GUILayout.Label("<i>Connection is not encrypted. Use with care!</i>");
-            // }
 
-            // input
             clientPassword = GUILayout.PasswordField(clientPassword, '*');
 
-            // button
             GUI.enabled = !string.IsNullOrWhiteSpace(clientPassword);
             if (GUILayout.Button("Authenticate"))
             {
@@ -311,7 +241,7 @@ namespace Mirror
             }
             GUI.enabled = true;
 
-            GUILayout.EndVertical(); // end general
+            GUILayout.EndVertical();
         }
 
         void GUI_General(
@@ -320,23 +250,18 @@ namespace Mirror
             int configuredTickRate,
             int actualTickRate)
         {
-            GUILayout.BeginVertical("Box"); // start general
+            GUILayout.BeginVertical("Box");
             GUILayout.Label("<b>General</b>");
 
-            // connections
             GUILayout_TextAndValue("Connections:", $"<b>{connections}</b>");
 
-            // uptime
-            GUILayout_TextAndValue("Uptime:", $"<b>{Utils.PrettySeconds(uptime)}</b>"); // TODO
+            GUILayout_TextAndValue("Uptime:", $"<b>{Utils.PrettySeconds(uptime)}</b>");
 
-            // tick rate
-            // might be lower under heavy load.
-            // might be higher in editor if targetFrameRate can't be set.
             GUI.color = actualTickRate < configuredTickRate ? Color.red : Color.green;
             GUILayout_TextAndValue("Tick Rate:", $"<b>{actualTickRate} Hz / {configuredTickRate} Hz</b>");
             GUI.color = Color.white;
 
-            GUILayout.EndVertical(); // end general
+            GUILayout.EndVertical();
         }
 
         void GUI_Traffic(
@@ -366,9 +291,6 @@ namespace Mirror
             GUILayout.BeginVertical("Box");
             GUILayout.Label("<b>CPU</b>");
 
-            // unity update
-            // happens every 'tickInterval'. progress bar shows it in relation.
-            // <= 90% load is green, otherwise red
             double fullRatio = fullUpdateAvg / serverTickInterval;
             GUILayout_TextAndProgressBar(
                 "World Update Avg:",
@@ -377,9 +299,6 @@ namespace Mirror
                 captionWidth,
                 fullRatio <= 0.9 ? Color.green : Color.red);
 
-            // server update
-            // happens every 'tickInterval'. progress bar shows it in relation.
-            // <= 90% load is green, otherwise red
             double serverRatio = (serverEarlyAvg + serverLateAvg) / serverTickInterval;
             GUILayout_TextAndProgressBar(
                 "Server Update Avg:",
@@ -388,35 +307,11 @@ namespace Mirror
                 captionWidth,
                 serverRatio <= 0.9 ? Color.green : Color.red);
 
-            // transport: early + late update milliseconds.
-            // for threaded transport, this is the thread's update time.
-            // happens every 'tickInterval'. progress bar shows it in relation.
-            // <= 90% load is green, otherwise red
-            // double transportRatio = (transportEarlyAvg + transportLateAvg) / serverTickInterval;
-            // GUILayout_TextAndProgressBar(
-            //     "Transport Avg:",
-            //     transportRatio,
-            //     barWidth,
-            //     $"<b>{transportEarlyAvg * 1000:F1} + {transportLateAvg * 1000:F1} ms</b>",
-            //     captionWidth,
-            //     transportRatio <= 0.9 ? Color.green : Color.red);
-
             GUILayout.EndVertical();
         }
 
         void GUI_Notice()
         {
-            // for security reasons, let's keep this read-only for now.
-
-            // single line keeps input & visuals simple
-            // GUILayout.BeginVertical("Box");
-            // GUILayout.Label("<b>Global Notice</b>");
-            // notice = GUILayout.TextField(notice);
-            // if (GUILayout.Button("Send"))
-            // {
-            //     // TODO
-            // }
-            // GUILayout.EndVertical();
         }
 
         void OnWindow(int windowID)
@@ -451,7 +346,6 @@ namespace Mirror
                 GUI_Notice();
             }
 
-            // dragable window in any case
             GUI.DragWindow(new Rect(0, 0, 10000, 10000));
         }
 #endif

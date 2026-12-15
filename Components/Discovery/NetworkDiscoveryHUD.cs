@@ -26,7 +26,6 @@ namespace Mirror.Discovery
         {
             networkDiscovery = GetComponent<NetworkDiscovery>();
 
-            // Add default event handler if not already present
             if (!Enumerable.Range(0, networkDiscovery.OnServerFound.GetPersistentEventCount())
                 .Any(i => networkDiscovery.OnServerFound.GetPersistentMethodName(i) == nameof(OnDiscoveredServer)))
             {
@@ -60,7 +59,6 @@ namespace Mirror.Discovery
                 networkDiscovery.StartDiscovery();
             }
 
-            // LAN Host
             if (GUILayout.Button("Start Host"))
             {
                 discoveredServers.Clear();
@@ -68,7 +66,6 @@ namespace Mirror.Discovery
                 networkDiscovery.AdvertiseServer();
             }
 
-            // Dedicated server
             if (GUILayout.Button("Start Server"))
             {
                 discoveredServers.Clear();
@@ -78,11 +75,8 @@ namespace Mirror.Discovery
 
             GUILayout.EndHorizontal();
 
-            // show list of found server
-
             GUILayout.Label($"Discovered Servers [{discoveredServers.Count}]:");
 
-            // servers
             scrollViewPos = GUILayout.BeginScrollView(scrollViewPos);
 
             foreach (ServerResponse info in discoveredServers.Values)
@@ -97,7 +91,6 @@ namespace Mirror.Discovery
         {
             GUILayout.BeginArea(new Rect(10, 40, 100, 25));
 
-            // stop host if host mode
             if (NetworkServer.active && NetworkClient.isConnected)
             {
                 if (GUILayout.Button("Stop Host"))
@@ -106,7 +99,6 @@ namespace Mirror.Discovery
                     networkDiscovery.StopDiscovery();
                 }
             }
-            // stop client if client-only
             else if (NetworkClient.isConnected)
             {
                 if (GUILayout.Button("Stop Client"))
@@ -115,7 +107,6 @@ namespace Mirror.Discovery
                     networkDiscovery.StopDiscovery();
                 }
             }
-            // stop server if server-only
             else if (NetworkServer.active)
             {
                 if (GUILayout.Button("Stop Server"))
@@ -139,7 +130,6 @@ namespace Mirror.Discovery
         {
             Debug.Log($"Discovered Server: {info.serverId} | {info.EndPoint} | {info.uri}");
 
-            // Note that you can check the versioning to decide if you can connect to the server or not using this method
             discoveredServers[info.serverId] = info;
         }
     }

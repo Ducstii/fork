@@ -1,4 +1,3 @@
-// straight forward Vector3.Distance based interest management.
 using System.Collections.Generic;
 using System.Linq;
 using UnityEngine;
@@ -25,22 +24,16 @@ namespace Mirror
         public byte staticRebuildInterval = 10;
         byte rebuildCounter = 0;
 
-        // cache custom ranges to avoid runtime TryGetComponent lookups
         readonly Dictionary<NetworkIdentity, DistanceInterestManagementCustomRange> CustomRanges = new Dictionary<NetworkIdentity, DistanceInterestManagementCustomRange>();
 
-        // cache connections and their positions to avoid runtime .transform lookups in OnRebuildObservers.
         readonly List<(NetworkConnectionToClient conn, Vector3 pos)> cachedConnections = new List<(NetworkConnectionToClient, Vector3)>();
 
-        // cache identity positions to avoid runtime .transform lookups in LateUpdate.
         readonly Dictionary<NetworkIdentity, Vector3> lastIdentityPositions = new Dictionary<NetworkIdentity, Vector3>();
 
-        // cache dirty identities to avoid rebuilding observers every frame for all identities. only rebuild those that moved.
         readonly HashSet<NetworkIdentity> dirtyIdentities = new HashSet<NetworkIdentity>();
 
-        // cache static objects to avoid rebuilding observers every frame for static objects that haven't moved.
         readonly HashSet<NetworkIdentity> staticObjects = new HashSet<NetworkIdentity>();
 
-        // helper function to get vis range for a given object, or default.
         [ServerCallback]
         int GetVisRange(NetworkIdentity identity)
         {
@@ -69,7 +62,7 @@ namespace Mirror
             if (renderers.Any(r => r.isPartOfStaticBatch))
                 staticObjects.Add(identity);
 
-            dirtyIdentities.Add(identity); // always rebuild once on spawn
+            dirtyIdentities.Add(identity);
         }
 
         [ServerCallback]
@@ -78,7 +71,7 @@ namespace Mirror
             CustomRanges.Remove(identity);
             lastIdentityPositions.Remove(identity);
             dirtyIdentities.Remove(identity);
-            staticObjects.Remove(identity);            // Ensure it's removed from static set if present
+            staticObjects.Remove(identity);
         }
 
         [ServerCallback]
@@ -120,12 +113,10 @@ namespace Mirror
             {
                 RebuildConnectionCache();
 
-                // exact cadence: static rebuild every N intervals
                 rebuildCounter++;
                 bool updateStatic = rebuildCounter >= staticRebuildInterval;
                 float minMoveDistanceSq = minMoveDistance * minMoveDistance;
 
-                // Detect player movement BEFORE updating lastIdentityPositions in the spawned loop.
                 bool anyPlayerMoved = false;
                 foreach ((NetworkConnectionToClient conn, Vector3 pos) in cachedConnections)
                 {
@@ -143,7 +134,6 @@ namespace Mirror
                         dirtyIdentities.Add(id);
                 }
 
-                // Mark identities that moved as dirty; skip static unless static interval is due
                 foreach (NetworkIdentity identity in NetworkServer.spawned.Values)
                 {
                     if (!updateStatic && staticObjects.Contains(identity))
