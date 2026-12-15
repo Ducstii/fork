@@ -1,0 +1,37 @@
+<Project>
+  <!-- For assemblies a Unity player loads: built against that player's own libraries, not the .NET Framework's. -->
+  <PropertyGroup>
+    <!-- The player's managed libraries (mscorlib.dll, UnityEngine.CoreModule.dll, ...): <game>_Data/Managed. -->
+    <UnityManaged Condition="'$(UnityManaged)' == ''">$(SL_REFERENCES)</UnityManaged>
+    <!-- The version symbols Unity defines for that player. These are the ones for Unity 6000.0. -->
+    <DefineConstants>$(DefineConstants);UNITY_2019_4_OR_NEWER;UNITY_2020_1_OR_NEWER;UNITY_2020_3_OR_NEWER;UNITY_2021_2_OR_NEWER;UNITY_2021_3_OR_NEWER;UNITY_2022_3_OR_NEWER;UNITY_6000_0_OR_NEWER</DefineConstants>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Optimize>true</Optimize>
+    <DebugType>none</DebugType>
+    <NoStdLib>true</NoStdLib>
+    <DisableImplicitFrameworkReferences>true</DisableImplicitFrameworkReferences>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <OutputPath>bin\$(Configuration)\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <FrameworkPathOverride>$(UnityManaged)</FrameworkPathOverride>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="mscorlib" HintPath="$(UnityManaged)/mscorlib.dll" Private="False" />
+    <Reference Include="netstandard" HintPath="$(UnityManaged)/netstandard.dll" Private="False" />
+    <Reference Include="System" HintPath="$(UnityManaged)/System.dll" Private="False" />
+    <Reference Include="System.Core" HintPath="$(UnityManaged)/System.Core.dll" Private="False" />
+    <Reference Include="$(UnityManaged)/UnityEngine*.dll" Private="False" />
+  </ItemGroup>
+  <Target Name="CheckUnityManaged" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(UnityManaged)/mscorlib.dll')" Text="Set UnityManaged to a Unity player's managed libraries (its _Data/Managed folder): dotnet build -p:UnityManaged=&lt;folder&gt;" />
+  </Target>
+  <!-- What Unity does after compiling Mirror or anything that references it: Mirror's Weaver adds the readers, writers and remote call code. -->
+  <Target Name="Weave" AfterTargets="CoreCompile" Condition="'$(AssemblyName)' == 'Mirror' or '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Mirror'))' == 'true'">
+    <!-- The restore gets properties of its own so that the build after it sees what it wrote. -->
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../Weaver/Mirror.Weaver.csproj" Targets="Restore" Properties="Configuration=$(Configuration);UnityManaged=$(UnityManaged);MSBuildRestoreSessionId=$([System.Guid]::NewGuid())" />
+    <MSBuild Projects="$(MSBuildThisFileDirectory)../Weaver/Mirror.Weaver.csproj" Properties="Configuration=$(Configuration);UnityManaged=$(UnityManaged)" />
+    <Exec Command="dotnet &quot;$(MSBuildThisFileDirectory)../Weaver/bin/$(Configuration)/Mirror.Weaver.dll&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; @(ReferencePath->'&quot;%(RootDir)%(Directory).&quot;'->Distinct(), ' ')" />
+  </Target>
+</Project>

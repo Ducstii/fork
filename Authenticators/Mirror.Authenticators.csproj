@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../build/Unity.props" />
+  <PropertyGroup>
+    <AssemblyName>Mirror.Authenticators</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Core/Mirror.csproj" Private="False" />
+  </ItemGroup>
+</Project>

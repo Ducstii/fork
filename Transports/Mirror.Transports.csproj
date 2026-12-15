@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../build/Unity.props" />
+  <PropertyGroup>
+    <AssemblyName>Mirror.Transports</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- These three are assemblies of their own. -->
+    <Compile Remove="KCP/kcp2k/**;Telepathy/Telepathy/**;SimpleWeb/SimpleWeb/**" />
+    <ProjectReference Include="../Core/Mirror.csproj" Private="False" />
+    <ProjectReference Include="KCP/kcp2k/kcp2k.csproj" Private="False" />
+    <ProjectReference Include="Telepathy/Telepathy/Telepathy.csproj" Private="False" />
+    <ProjectReference Include="SimpleWeb/SimpleWeb/SimpleWebTransport.csproj" Private="False" />
+    <Reference Include="Mirror.BouncyCastle.Cryptography" HintPath="Encryption/Plugins/BouncyCastle/Mirror.BouncyCastle.Cryptography.dll" />
+  </ItemGroup>
+</Project>
