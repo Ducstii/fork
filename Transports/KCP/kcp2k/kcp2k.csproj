@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <Import Project="../../../build/Unity.props" />
-  <PropertyGroup>
-    <AssemblyName>kcp2k</AssemblyName>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="../../../Core/Mirror.csproj" Private="False" />
-  </ItemGroup>
-</Project>
