@@ -120,12 +120,14 @@ public abstract class NetworkBehaviour : MonoBehaviour
 	private void SetSyncObjectDirtyBit(ulong dirtyBit)
 	{
 		syncObjectDirtyBits |= dirtyBit;
+		NetworkServer.MarkDirty(netIdentity);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public void SetSyncVarDirtyBit(ulong dirtyBit)
 	{
 		syncVarDirtyBits |= dirtyBit;
+		NetworkServer.MarkDirty(netIdentity);
 	}
 
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -142,6 +144,11 @@ public abstract class NetworkBehaviour : MonoBehaviour
 			return NetworkTime.localTime - lastSyncTime >= (double)syncInterval;
 		}
 		return false;
+	}
+
+	internal bool IsDirty_BitsOnly()
+	{
+		return (syncVarDirtyBits | syncObjectDirtyBits) != 0L;
 	}
 
 	public void ClearAllDirtyBits()

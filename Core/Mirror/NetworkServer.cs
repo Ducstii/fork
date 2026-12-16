@@ -58,6 +58,8 @@ public static class NetworkServer
 
 	internal static readonly List<NetworkConnectionToClient> connectionsCopy = new List<NetworkConnectionToClient>();
 
+	private static readonly List<NetworkIdentity> dirtyIdentities = new List<NetworkIdentity>();
+
 	public static float tickInterval
 	{
 		get
@@ -159,6 +161,11 @@ public static class NetworkServer
 		handlers.Clear();
 		CleanupSpawned();
 		active = false;
+		foreach (NetworkIdentity identity in dirtyIdentities)
+		{
+			identity.dirty = false;
+		}
+		dirtyIdentities.Clear();
 		NetworkIdentity.ResetStatics();
 		OnConnectedEvent = null;
 		OnDisconnectedEvent = null;
@@ -1060,43 +1067,37 @@ public static class NetworkServer
 		}
 	}
 
-	private static NetworkWriter SerializeForConnection(NetworkIdentity identity, NetworkConnectionToClient connection)
+	internal static void MarkDirty(NetworkIdentity identity)
 	{
-		NetworkIdentitySerialization serverSerializationAtTick = identity.GetServerSerializationAtTick(Time.frameCount);
-		if (identity.connectionToClient == connection)
+		if (!active || identity is null || identity.dirty)
 		{
-			if (serverSerializationAtTick.ownerWriter.Position > 0)
-			{
-				return serverSerializationAtTick.ownerWriter;
-			}
+			return;
 		}
-		else if (serverSerializationAtTick.observersWriter.Position > 0)
-		{
-			return serverSerializationAtTick.observersWriter;
-		}
-		return null;
+		identity.dirty = true;
+		dirtyIdentities.Add(identity);
 	}
 
-	private static void BroadcastToConnection(NetworkConnectionToClient connection)
+	private static void BroadcastToObservers(NetworkIdentity identity)
 	{
-		foreach (NetworkIdentity item in connection.observing)
+		using NetworkWriterPooled ownerWriter = NetworkWriterPool.Get();
+		using NetworkWriterPooled observersWriter = NetworkWriterPool.Get();
+		identity.SerializeServer(initialState: false, ownerWriter, observersWriter);
+		foreach (NetworkConnectionToClient connection in identity.observers.Values)
 		{
-			if (item != null)
+			if (!connection.isReady)
 			{
-				NetworkWriter networkWriter = SerializeForConnection(item, connection);
-				if (networkWriter != null)
-				{
-					EntityStateMessage message = new EntityStateMessage
-					{
-						netId = item.netId,
-						payload = networkWriter.ToArraySegment()
-					};
-					connection.Send(message);
-				}
+				continue;
 			}
-			else
+			bool owned = identity.connectionToClient == connection;
+			NetworkWriter writer = owned ? ownerWriter : observersWriter;
+			if (writer.Position > 0)
 			{
-				Debug.LogWarning($"Found 'null' entry in observing list for connectionId={connection.connectionId}. Please call NetworkServer.Destroy to destroy networked objects. Don't use GameObject.Destroy.");
+				EntityStateMessage message = new EntityStateMessage
+				{
+					netId = identity.netId,
+					payload = writer.ToArraySegment()
+				};
+				connection.Send(message);
 			}
 		}
 	}
@@ -1116,17 +1117,41 @@ public static class NetworkServer
 	{
 		connectionsCopy.Clear();
 		connections.Values.CopyTo(connectionsCopy);
+		connectionsCopy.RemoveAll(DisconnectIfInactive);
 		foreach (NetworkConnectionToClient item in connectionsCopy)
 		{
-			if (!DisconnectIfInactive(item))
+			if (item.isReady)
 			{
-				if (item.isReady)
-				{
-					item.Send<TimeSnapshotMessage>(default, 1);
-					BroadcastToConnection(item);
-				}
-				item.Update();
+				item.Send<TimeSnapshotMessage>(default, 1);
 			}
+		}
+		int kept = 0;
+		for (int i = 0; i < dirtyIdentities.Count; i++)
+		{
+			NetworkIdentity identity = dirtyIdentities[i];
+			if (identity == null)
+			{
+				continue;
+			}
+			if (identity.observers.Count == 0)
+			{
+				identity.dirty = false;
+				continue;
+			}
+			BroadcastToObservers(identity);
+			if (identity.HasDirtyComponents())
+			{
+				dirtyIdentities[kept++] = identity;
+			}
+			else
+			{
+				identity.dirty = false;
+			}
+		}
+		dirtyIdentities.RemoveRange(kept, dirtyIdentities.Count - kept);
+		foreach (NetworkConnectionToClient item in connectionsCopy)
+		{
+			item.Update();
 		}
 	}
 

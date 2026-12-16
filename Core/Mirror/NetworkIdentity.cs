@@ -17,6 +17,8 @@ public sealed class NetworkIdentity : MonoBehaviour
 
 	public readonly Dictionary<int, NetworkConnectionToClient> observers = new Dictionary<int, NetworkConnectionToClient>();
 
+	internal bool dirty;
+
 	[FormerlySerializedAs("m_SceneId")]
 	[HideInInspector]
 	public ulong sceneId;
@@ -543,6 +545,18 @@ public sealed class NetworkIdentity : MonoBehaviour
 			observers[conn.connectionId] = conn;
 			conn.AddToObserving(this);
 		}
+	}
+
+	internal bool HasDirtyComponents()
+	{
+		foreach (NetworkBehaviour comp in NetworkBehaviours)
+		{
+			if (comp.IsDirty_BitsOnly())
+			{
+				return true;
+			}
+		}
+		return false;
 	}
 
 	internal void ClearAllComponentsDirtyBits()
