@@ -116,12 +116,14 @@ namespace Mirror
         void SetSyncObjectDirtyBit(ulong dirtyBit)
         {
             syncObjectDirtyBits |= dirtyBit;
+_            NetworkServer.MarkDirty(netIdentity);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void SetSyncVarDirtyBit(ulong dirtyBit)
         {
             syncVarDirtyBits |= dirtyBit;
+            NetworkServer.MarkDirty(netIdentity);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
