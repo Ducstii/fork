@@ -1,0 +1,21 @@
+name: Deploy dev
+
+on:
+  push:
+    branches: [dev]
+
+concurrency: deploy-dev
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, mirrordev]
+    env:
+      SL: /home/amp/.ampdata/instances/arc3dev01/scp-secret-laboratory/996560
+    steps:
+      - uses: actions/checkout@v5
+      - run: dotnet build Core/Mirror.csproj -c Release -nologo -p:SL_REFERENCES="$SL/SCPSL_Data/Managed"
+      # rename instead of overwriting: the running server has the old file mapped
+      - run: |
+          cp Core/bin/Release/Mirror.dll "$SL/SCPSL_Data/Managed/Mirror.dll.new"
+          mv "$SL/SCPSL_Data/Managed/Mirror.dll.new" "$SL/SCPSL_Data/Managed/Mirror.dll"
+      - run: echo softrestart > /proc/$(pgrep -u amp -f '^/AMP/scp-secret-laboratory/996560/LocalAdmin 25502')/fd/0
