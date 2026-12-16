@@ -284,16 +284,18 @@ public abstract class NetworkBehaviour : MonoBehaviour
 		{
 			return;
 		}
-		using NetworkWriterPooled networkWriterPooled = NetworkWriterPool.Get();
-		networkWriterPooled.Write(rpcMessage);
+		using NetworkWriterPooled packed = NetworkWriterPool.Get();
+		NetworkMessages.Pack(rpcMessage, packed);
+		int maxSize = NetworkMessages.MaxMessageSize(channelId);
+        if (packed.Position > maxSize)
+            return;
 		foreach (NetworkConnectionToClient value in netIdentity.observers.Values)
-		{
-			if (((value != netIdentity.connectionToClient) | includeOwner) && value.isReady)
-			{
-				value.Send(rpcMessage, channelId);
-			}
-		}
-	}
+            if ((value != netIdentity.connectionToClient) | includeOwner && value.isReady)
+            {
+                NetworkDiagnostics.OnSend(rpcMessage, channelId, packed.Position, 1);
+                value.Send(packed.ToArraySegment(), channelId);
+            }
+    }
 
 	protected void SendTargetRPCInternal(NetworkConnection conn, string functionFullName, int functionHashCode, NetworkWriter writer, int channelId)
 	{

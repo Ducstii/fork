@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Mirror;
@@ -36,16 +37,19 @@ public abstract class InterestManagementBase : MonoBehaviour
 
 	public abstract bool OnCheckObserver(NetworkIdentity identity, NetworkConnectionToClient newObserver);
 
+	private static readonly List<Renderer> hostRenderers = new List<Renderer>();
+
 	[ServerCallback]
 	public virtual void SetHostVisibility(NetworkIdentity identity, bool visible)
 	{
 		if (NetworkServer.active)
 		{
-			Renderer[] componentsInChildren = identity.GetComponentsInChildren<Renderer>();
-			for (int i = 0; i < componentsInChildren.Length; i++)
+			identity.GetComponentsInChildren(includeInactive: false, hostRenderers);
+			for (int i = 0; i < hostRenderers.Count; i++)
 			{
-				componentsInChildren[i].enabled = visible;
+				hostRenderers[i].enabled = visible;
 			}
+			hostRenderers.Clear();
 		}
 	}
 

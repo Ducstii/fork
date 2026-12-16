@@ -58,6 +58,14 @@ public static class NetworkServer
 
 	internal static readonly List<NetworkConnectionToClient> connectionsCopy = new List<NetworkConnectionToClient>();
 
+	private static NetworkIdentity spawnPayloadIdentity;
+
+	private static int spawnPayloadFrame;
+
+	private static readonly NetworkWriter spawnPayloadOwner = new NetworkWriter();
+
+	private static readonly NetworkWriter spawnPayloadObservers = new NetworkWriter();
+
 	private static readonly List<NetworkIdentity> dirtyIdentities = new List<NetworkIdentity>();
 
 	public static float tickInterval
@@ -773,10 +781,8 @@ public static class NetworkServer
 		{
 			return;
 		}
-		using NetworkWriterPooled ownerWriter = NetworkWriterPool.Get();
-		using NetworkWriterPooled observersWriter = NetworkWriterPool.Get();
 		bool isOwner = identity.connectionToClient == conn;
-		ArraySegment<byte> payload = CreateSpawnMessagePayload(isOwner, identity, ownerWriter, observersWriter);
+		ArraySegment<byte> payload = CreateSpawnMessagePayload(isOwner, identity);
 		SpawnMessage message = new SpawnMessage
 		{
 			netId = identity.netId,
@@ -792,20 +798,25 @@ public static class NetworkServer
 		conn.Send(message);
 	}
 
-	private static ArraySegment<byte> CreateSpawnMessagePayload(bool isOwner, NetworkIdentity identity, NetworkWriterPooled ownerWriter, NetworkWriterPooled observersWriter)
+	private static ArraySegment<byte> CreateSpawnMessagePayload(bool isOwner, NetworkIdentity identity)
 	{
 		if (identity.NetworkBehaviours.Length == 0)
 		{
 			return default;
 		}
-		identity.SerializeServer(initialState: true, ownerWriter, observersWriter);
-		ArraySegment<byte> result = ownerWriter.ToArraySegment();
-		ArraySegment<byte> result2 = observersWriter.ToArraySegment();
+		if (spawnPayloadIdentity != identity || spawnPayloadFrame != Time.frameCount)
+		{
+			spawnPayloadOwner.Position = 0;
+			spawnPayloadObservers.Position = 0;
+			identity.SerializeServer(initialState: true, spawnPayloadOwner, spawnPayloadObservers);
+			spawnPayloadIdentity = identity;
+			spawnPayloadFrame = Time.frameCount;
+		}
 		if (!isOwner)
 		{
-			return result2;
+			return spawnPayloadObservers.ToArraySegment();
 		}
-		return result;
+		return spawnPayloadOwner.ToArraySegment();
 	}
 
 	internal static void SendChangeOwnerMessage(NetworkIdentity identity, NetworkConnectionToClient conn)
@@ -919,6 +930,7 @@ public static class NetworkServer
 		}
 		else
 		{
+			spawnPayloadIdentity = null;
 			if (component.SpawnedFromInstantiate)
 			{
 				return;
@@ -982,6 +994,7 @@ public static class NetworkServer
 
 	private static void DestroyObject(NetworkIdentity identity, DestroyMode mode)
 	{
+		spawnPayloadIdentity = null;
 		if (active && (bool)aoi)
 		{
 			try
@@ -1069,6 +1082,7 @@ public static class NetworkServer
 
 	internal static void MarkDirty(NetworkIdentity identity)
 	{
+		if (identity == spawnPayloadIdentity) spawnPayloadIdentity = null;
 		if (!active || identity is null || identity.dirty)
 		{
 			return;
