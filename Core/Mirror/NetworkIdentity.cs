@@ -19,7 +19,7 @@ public sealed class NetworkIdentity : MonoBehaviour
 
 	internal bool dirty;
 
-	private bool singlePrimitive;
+	private bool singleBehaviour;
 
 	[FormerlySerializedAs("m_SceneId")]
 	[HideInInspector]
@@ -41,12 +41,6 @@ public sealed class NetworkIdentity : MonoBehaviour
 
 	[Tooltip("Visibility can overwrite interest management. ForceHidden can be useful to hide monsters while they respawn. ForceShown can be useful for score NetworkIdentities that should always broadcast to everyone in the world.")]
 	public Visibility visible;
-
-	private NetworkIdentitySerialization lastSerialization = new NetworkIdentitySerialization
-	{
-		ownerWriter = new NetworkWriter(),
-		observersWriter = new NetworkWriter()
-	};
 
 	private static readonly Dictionary<ulong, NetworkIdentity> sceneIds = new Dictionary<ulong, NetworkIdentity>();
 
@@ -196,7 +190,7 @@ public sealed class NetworkIdentity : MonoBehaviour
 	{
 		NetworkBehaviours = GetComponentsInChildren<NetworkBehaviour>(includeInactive: true);
 		ValidateComponents();
-		singlePrimitive = NetworkBehaviours.Length == 1 && NetworkBehaviours[0].GetType().FullName == "AdminToys.PrimitiveObjectToy";
+		singleBehaviour = NetworkBehaviours.Length == 1;
 		for (int i = 0; i < NetworkBehaviours.Length; i++)
 		{
 			NetworkBehaviour obj = NetworkBehaviours[i];
@@ -437,7 +431,7 @@ public sealed class NetworkIdentity : MonoBehaviour
 		{
 			Compression.CompressVarUInt(observersWriter, num2);
 		}
-		if (singlePrimitive)
+		if (singleBehaviour)
 		{
 			NetworkBehaviour behaviour = networkBehaviours[0];
 			NetworkWriter destination = num != 0UL ? ownerWriter : observersWriter;
@@ -537,18 +531,6 @@ public sealed class NetworkIdentity : MonoBehaviour
 				networkBehaviours[i].Deserialize(reader, initialState);
 			}
 		}
-	}
-
-	internal NetworkIdentitySerialization GetServerSerializationAtTick(int tick)
-	{
-		if (lastSerialization.tick != tick)
-		{
-			lastSerialization.ownerWriter.Position = 0;
-			lastSerialization.observersWriter.Position = 0;
-			SerializeServer(initialState: false, lastSerialization.ownerWriter, lastSerialization.observersWriter);
-			lastSerialization.tick = tick;
-		}
-		return lastSerialization;
 	}
 
 	internal void AddObserver(NetworkConnectionToClient conn)

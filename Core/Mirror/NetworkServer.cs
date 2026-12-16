@@ -1077,55 +1077,41 @@ public static class NetworkServer
 		dirtyIdentities.Add(identity);
 	}
 
-	private static void BroadcastToObservers(NetworkIdentity identity, double now)
+    static void BroadcastToObservers(NetworkIdentity identity, double now)
 	{
 		var (ownerMask, observersMask) = identity.ServerDirtyMasks(false, now);
 		if ((ownerMask | observersMask) == 0UL) return;
 		using NetworkWriterPooled ownerWriter = NetworkWriterPool.Get();
 		using NetworkWriterPooled observersWriter = NetworkWriterPool.Get();
+		using NetworkWriterPooled packed = NetworkWriterPool.Get();
 		identity.SerializeServer(false, ownerWriter, observersWriter, ownerMask, observersMask, now);
-		if (ownerWriter.Position == 0 && observersWriter.Position == 0) return;
-
-		NetworkConnectionToClient owner = identity.connectionToClient;
-		NetworkWriterPooled packedObservers = null;
-		bool observerPayloadTooLarge = false;
-		EntityStateMessage observerMessage = new EntityStateMessage { netId = identity.netId, payload = observersWriter.ToArraySegment() };
-		try
+        
+		EntityStateMessage message = new EntityStateMessage { netId = identity.netId, payload = observersWriter.ToArraySegment() };
+		if (observersWriter.Position != 0)
 		{
-			foreach (NetworkConnectionToClient connection in identity.observers.Values)
+			NetworkMessages.Pack(message, packed);
+			int maxSize = NetworkMessages.MaxMessageSize(0);
+			if (packed.Position > maxSize)
 			{
-				if (!connection.isReady) continue;
-				if (connection == owner)
-				{
-					if (ownerWriter.Position != 0)
-						connection.Send(new EntityStateMessage { netId = identity.netId, payload = ownerWriter.ToArraySegment() });
-					continue;
-				}
-				if (observersWriter.Position == 0 || observerPayloadTooLarge) continue;
-				if (identity.observers.Count == 1)
-				{
-					connection.Send(observerMessage);
-					continue;
-				}
-				if (packedObservers == null)
-				{
-					packedObservers = NetworkWriterPool.Get();
-					NetworkMessages.Pack(observerMessage, packedObservers);
-					int maxSize = NetworkMessages.MaxMessageSize(0);
-					if (packedObservers.Position > maxSize)
-					{
-						Debug.LogError($"NetworkConnection.Send: message of type {typeof(EntityStateMessage)} with a size of {packedObservers.Position} bytes is larger than the max allowed message size in one batch: {maxSize}. The message was dropped, please make it smaller.");
-						observerPayloadTooLarge = true;
-						continue;
-					}
-				}
-				NetworkDiagnostics.OnSend(observerMessage, 0, packedObservers.Position, 1);
-				connection.Send(packedObservers.ToArraySegment(), 0);
+				Debug.LogError($"NetworkConnection.Send: message of type {typeof(EntityStateMessage)} with a size of {packed.Position} bytes is larger than the max allowed message size in one batch: {maxSize}. The message was dropped, please make it smaller.");
+				packed.Position = 0;
 			}
 		}
-		finally
+
+		NetworkConnectionToClient owner = identity.connectionToClient;
+		foreach (NetworkConnectionToClient connection in identity.observers.Values)
 		{
-			if (packedObservers != null) packedObservers.Dispose();
+			if (!connection.isReady) continue;
+			if (connection == owner)
+			{
+				if (ownerWriter.Position != 0)
+					connection.Send(new EntityStateMessage { netId = identity.netId, payload = ownerWriter.ToArraySegment() });
+			}
+			else if (packed.Position != 0)
+			{
+				NetworkDiagnostics.OnSend(message, 0, packed.Position, 1);
+				connection.Send(packed.ToArraySegment());
+			}
 		}
 	}
 
