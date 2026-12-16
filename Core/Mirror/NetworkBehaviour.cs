@@ -87,6 +87,7 @@ public abstract class NetworkBehaviour : MonoBehaviour
 		internal set
 		{
 			_identityCache = value;
+			_identitySet = !ReferenceEquals(value, null);
 		}
 	}
 
@@ -139,11 +140,13 @@ public abstract class NetworkBehaviour : MonoBehaviour
 	[MethodImpl(MethodImplOptions.AggressiveInlining)]
 	public bool IsDirty()
 	{
-		if ((syncVarDirtyBits | syncObjectDirtyBits) != 0L)
-		{
-			return NetworkTime.localTime - lastSyncTime >= (double)syncInterval;
-		}
-		return false;
+		return (syncVarDirtyBits | syncObjectDirtyBits) != 0UL && NetworkTime.localTime - lastSyncTime >= (double)syncInterval;
+	}
+
+	[MethodImpl(MethodImplOptions.AggressiveInlining)]
+	internal bool IsDirtyAt(double now)
+	{
+		return (syncVarDirtyBits | syncObjectDirtyBits) != 0UL && now - lastSyncTime >= (double)syncInterval;
 	}
 
 	internal bool IsDirty_BitsOnly()
@@ -151,9 +154,11 @@ public abstract class NetworkBehaviour : MonoBehaviour
 		return (syncVarDirtyBits | syncObjectDirtyBits) != 0L;
 	}
 
-	public void ClearAllDirtyBits()
+	public void ClearAllDirtyBits() => ClearAllDirtyBitsAt(NetworkTime.localTime);
+
+	internal void ClearAllDirtyBitsAt(double now)
 	{
-		lastSyncTime = NetworkTime.localTime;
+		lastSyncTime = now;
 		syncVarDirtyBits = 0uL;
 		syncObjectDirtyBits = 0uL;
 		for (int i = 0; i < syncObjects.Count; i++)
