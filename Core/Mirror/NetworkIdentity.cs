@@ -40,12 +40,6 @@ public sealed class NetworkIdentity : MonoBehaviour
 	[Tooltip("Visibility can overwrite interest management. ForceHidden can be useful to hide monsters while they respawn. ForceShown can be useful for score NetworkIdentities that should always broadcast to everyone in the world.")]
 	public Visibility visible;
 
-	private NetworkIdentitySerialization lastSerialization = new NetworkIdentitySerialization
-	{
-		ownerWriter = new NetworkWriter(),
-		observersWriter = new NetworkWriter()
-	};
-
 	private static readonly Dictionary<ulong, NetworkIdentity> sceneIds = new Dictionary<ulong, NetworkIdentity>();
 
 	private static uint nextNetworkId = 1u;
@@ -520,18 +514,6 @@ public sealed class NetworkIdentity : MonoBehaviour
 				networkBehaviours[i].Deserialize(reader, initialState);
 			}
 		}
-	}
-
-	internal NetworkIdentitySerialization GetServerSerializationAtTick(int tick)
-	{
-		if (lastSerialization.tick != tick)
-		{
-			lastSerialization.ownerWriter.Position = 0;
-			lastSerialization.observersWriter.Position = 0;
-			SerializeServer(initialState: false, lastSerialization.ownerWriter, lastSerialization.observersWriter);
-			lastSerialization.tick = tick;
-		}
-		return lastSerialization;
 	}
 
 	internal void AddObserver(NetworkConnectionToClient conn)
